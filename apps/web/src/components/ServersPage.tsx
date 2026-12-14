@@ -1,0 +1,1716 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  CopyPlus,
+  Eraser,
+  Eye,
+  EyeOff,
+  GripVertical,
+  History,
+  Loader2,
+  MoreHorizontal,
+  PanelBottom,
+  PanelTop,
+  Pencil,
+  Play,
+  PlugZap,
+  Plus,
+  Server as ServerIcon,
+  Square,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { moveServer, type DropEdge } from "@/lib/moveServer";
+import {
+  clearServerRuns,
+  createServer,
+  deleteServer,
+  duplicateServer,
+  getActiveServerRun,
+  getServerRun,
+  listServerRuns,
+  listServers,
+  reorderServers,
+  runServer,
+  stopServerRun,
+  testServerConnection,
+  updateServer,
+  type Server,
+  type ServerInput,
+  type ServerRun,
+  type ServerRunStatus,
+} from "@/lib/serversApi";
+import {
+  readStoredNumber,
+  readStoredString,
+  writeStoredValue,
+} from "@/lib/storage";
+import { cn } from "@/lib/utils";
+
+const MAX_OUTPUT_CHARS = 200_000;
+const MIN_SPLIT_PERCENT = 20;
+const MAX_SPLIT_PERCENT = 80;
+
+function clampSplit(percent: number): number {
+  return Math.min(MAX_SPLIT_PERCENT, Math.max(MIN_SPLIT_PERCENT, percent));
+}
+
+interface ServerFormState {
+  name: string;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  clearPassword: boolean;
+  identityFile: string;
+  commands: string;
+}
+
+const EMPTY_SERVER_FORM: ServerFormState = {
+  name: "",
+  host: "",
+  port: "22",
+  username: "",
+  password: "",
+  clearPassword: false,
+  identityFile: "",
+  commands: "",
+};
+
+function appendOutput(current: string, chunk: string): string {
+  const next = current + chunk;
+  if (next.length <= MAX_OUTPUT_CHARS) return next;
+  return `... earlier output truncated ...\n${next.slice(-MAX_OUTPUT_CHARS)}`;
+}
+
+function formatSshTarget(server: Server): string {
+  const portFlag = server.port !== 22 ? ` -p ${server.port}` : "";
+  const keyFlag = server.identityFile ? ` -i ${server.identityFile}` : "";
+  return `ssh${keyFlag}${portFlag} ${server.username}@${server.host}`;
+}
+
+interface RunState {
+  serverId: number;
+  output: string;
+  status: ServerRunStatus;
+  code?: number;
+}
+
+function formatRunTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function StatusDot({ status }: { status?: ServerRunStatus }) {
+  return (
+    <span
+      className={cn(
+        "size-3.5 shrink-0 rounded-full border-2 bg-transparent",
+        !status && "border-muted-foreground/45",
+        status === "running" && "animate-pulse border-amber-500",
+        status === "success" && "border-emerald-500",
+        status === "stopped" && "border-amber-500/80",
+        status === "failed" && "border-red-500"
+      )}
+    />
+  );
+}
+
+interface ServerFormDialogProps {
+  open: boolean;
+  server: Server | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (server: Server, isEdit: boolean) => void;
+}
+
+function ServerFormDialog({
+  open,
+  server,
+  onOpenChange,
+  onSaved,
+}: ServerFormDialogProps) {
+  const [values, setValues] = useState<ServerFormState>(EMPTY_SERVER_FORM);
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setShowPassword(false);
+    setTestResult(null);
+    setValues(
+      server
+        ? {
+            name: server.name,
+            host: server.host,
+            port: String(server.port),
+            username: server.username,
+            password: "",
+            clearPassword: false,
+            identityFile: server.identityFile,
+            commands: server.commands,
+          }
+        : EMPTY_SERVER_FORM
+    );
+  }, [open, server]);
+
+  function setField<K extends keyof ServerFormState>(
+    key: K,
+    value: ServerFormState[K]
+  ) {
+    setTestResult(null);
+    setValues((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function handleTestConnection() {
+    const port = Number(values.port);
+    if (!values.host.trim()) {
+      toast.error("Host is required");
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      toast.error("Port must be between 1 and 65535");
+      return;
+    }
+    if (!values.username.trim()) {
+      toast.error("Username is required");
+      return;
+    }
+
+    try {
+      setTesting(true);
+      setTestResult(null);
+      const res = await testServerConnection({
+        serverId: server?.id,
+        host: values.host.trim(),
+        port,
+        username: values.username.trim(),
+        identityFile: values.identityFile.trim(),
+        ...(values.clearPassword
+          ? { clearPassword: true }
+          : values.password.length > 0
+            ? { password: values.password }
+            : {}),
+      });
+      setTestResult({ ok: res.ok, message: res.message });
+      if (res.ok) toast.success(res.message);
+      else toast.error(res.message);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to test connection";
+      setTestResult({ ok: false, message: msg });
+      toast.error(msg);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const port = Number(values.port);
+    if (!values.name.trim()) {
+      toast.error("Name is required");
+      return;
+    }
+    if (!values.host.trim()) {
+      toast.error("Host is required");
+      return;
+    }
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      toast.error("Port must be between 1 and 65535");
+      return;
+    }
+    if (!values.username.trim()) {
+      toast.error("Username is required");
+      return;
+    }
+    if (!values.commands.trim()) {
+      toast.error("Commands are required");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      const input: ServerInput = {
+        name: values.name.trim(),
+        host: values.host.trim(),
+        port,
+        username: values.username.trim(),
+        identityFile: values.identityFile.trim(),
+        ...(values.clearPassword
+          ? { clearPassword: true }
+          : values.password.length > 0
+            ? { password: values.password }
+            : {}),
+        commands: values.commands.trim(),
+      };
+      const saved = server
+        ? await updateServer(server.id, input)
+        : await createServer(input);
+      toast.success(server ? "Server updated" : "Server added");
+      onSaved(saved, Boolean(server));
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save server");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="shrink-0 px-6 pt-6 pb-4">
+          <DialogTitle>{server ? "Edit server" : "Add server"}</DialogTitle>
+          <DialogDescription>
+            Commands run top to bottom in one bash session and stop on the
+            first error.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-1">
+          <div className="space-y-1.5">
+            <Label htmlFor="server-name">Name</Label>
+            <Input
+              id="server-name"
+              value={values.name}
+              onChange={(event) => setField("name", event.target.value)}
+              placeholder="e.g. QA"
+              autoFocus
+              required
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
+            <div className="space-y-1.5">
+              <Label htmlFor="server-host">Host</Label>
+              <Input
+                id="server-host"
+                value={values.host}
+                onChange={(event) => setField("host", event.target.value)}
+                placeholder="server.example.com"
+                required
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="server-port">Port</Label>
+              <Input
+                id="server-port"
+                type="number"
+                min={1}
+                max={65535}
+                value={values.port}
+                onChange={(event) => setField("port", event.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="server-username">Username</Label>
+            <Input
+              id="server-username"
+              value={values.username}
+              onChange={(event) => setField("username", event.target.value)}
+              placeholder="deploy"
+              required
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Label htmlFor="server-password">Password</Label>
+                {server?.hasPassword && !values.clearPassword && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    Saved
+                  </Badge>
+                )}
+              </div>
+              {server?.hasPassword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValues((prev) => ({
+                      ...prev,
+                      password: "",
+                      clearPassword: !prev.clearPassword,
+                    }));
+                  }}
+                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                >
+                  {values.clearPassword ? "Keep saved password" : "Clear saved"}
+                </button>
+              )}
+            </div>
+            <div className="relative">
+              <Input
+                id="server-password"
+                type={showPassword ? "text" : "password"}
+                value={values.password}
+                disabled={values.clearPassword}
+                autoComplete="new-password"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setValues((prev) => ({
+                    ...prev,
+                    password: next,
+                    clearPassword: false,
+                  }));
+                }}
+                placeholder={
+                  values.clearPassword
+                    ? "Saved password will be removed on save"
+                    : server?.hasPassword
+                      ? "Leave empty to keep saved password, or enter new"
+                      : "Optional (use password login instead of SSH key)"
+                }
+                className="pr-9"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                disabled={values.clearPassword}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground disabled:opacity-40"
+              >
+                {showPassword ? (
+                  <EyeOff className="size-4" />
+                ) : (
+                  <Eye className="size-4" />
+                )}
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Save once to run SSH commands with password authentication, or
+              leave empty to use an SSH key.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="server-key">Private key path</Label>
+            <Input
+              id="server-key"
+              value={values.identityFile}
+              onChange={(event) => setField("identityFile", event.target.value)}
+              placeholder="~/.ssh/id_ed25519 (optional)"
+            />
+            <p className="text-xs text-muted-foreground">
+              Leave empty to use your OpenSSH agent or default keys. Connect
+              once with ssh so the host key is trusted.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="server-commands">Commands</Label>
+            <Textarea
+              id="server-commands"
+              value={values.commands}
+              onChange={(event) => setField("commands", event.target.value)}
+              placeholder={"cd /opt/app\n./restore-db.sh qa"}
+              rows={10}
+              className="max-h-72 min-h-40 font-mono text-xs"
+              required
+            />
+          </div>
+
+          </div>
+
+          {testResult && (
+            <div
+              className={cn(
+                "mx-6 mt-3 rounded-lg border px-3 py-2 text-xs",
+                testResult.ok
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "border-destructive/40 bg-destructive/10 text-destructive"
+              )}
+            >
+              {testResult.message}
+            </div>
+          )}
+
+          <DialogFooter className="shrink-0 flex-wrap gap-2 px-6 pt-4 pb-6">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleTestConnection()}
+              disabled={saving || testing}
+              className="gap-1.5 sm:mr-auto"
+            >
+              {testing ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <PlugZap className="size-3.5" />
+              )}
+              {testing ? "Testing..." : "Test connection"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={saving || testing}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving || testing}>
+              {saving ? "Saving..." : server ? "Save changes" : "Add server"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function ServersPage() {
+  const [servers, setServers] = useState<Server[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    const saved = readStoredNumber("utility.servers.selectedId");
+    return saved !== null && Number.isInteger(saved) ? saved : null;
+  });
+
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingServer, setEditingServer] = useState<Server | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Server | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const [stoppingId, setStoppingId] = useState<number | null>(null);
+  const [runTarget, setRunTarget] = useState<Server | null>(null);
+  const [runs, setRuns] = useState<Record<number, RunState>>({});
+  const [historyByServer, setHistoryByServer] = useState<
+    Record<number, ServerRun[]>
+  >({});
+  const [selectedRunIdByServer, setSelectedRunIdByServer] = useState<
+    Record<number, number | null>
+  >({});
+  const [loadingRunId, setLoadingRunId] = useState<number | null>(null);
+  const [showAllRuns, setShowAllRuns] = useState(false);
+  const stopRequestedRef = useRef<Set<number>>(new Set());
+  const [splitPercent, setSplitPercent] = useState<number>(() => {
+    const saved = readStoredNumber("utility.servers.split");
+    return saved !== null ? clampSplit(saved) : 50;
+  });
+  const [resizing, setResizing] = useState(false);
+  const [collapsedPane, setCollapsedPane] = useState<
+    "commands" | "terminal" | null
+  >(() => {
+    const saved = readStoredString("utility.servers.collapsed");
+    return saved === "commands" || saved === "terminal" ? saved : null;
+  });
+  const [draggingServerId, setDraggingServerId] = useState<number | null>(null);
+  const [serverDropHint, setServerDropHint] = useState<{
+    id: number;
+    edge: DropEdge;
+  } | null>(null);
+
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const outputRef = useRef<HTMLPreElement>(null);
+  const streamingServerIdRef = useRef<number | null>(null);
+
+  async function fetchServers() {
+    try {
+      setLoading(true);
+      const [list, active] = await Promise.all([
+        listServers(),
+        getActiveServerRun().catch(() => null),
+      ]);
+      setServers(list);
+      setSelectedId((prev) =>
+        prev !== null && list.some((s) => s.id === prev)
+          ? prev
+          : (list[0]?.id ?? null)
+      );
+      if (active && streamingServerIdRef.current !== active.serverId) {
+        setRuns((prev) => ({
+          ...prev,
+          [active.serverId]: {
+            serverId: active.serverId,
+            output: active.output,
+            status: "running",
+          },
+        }));
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load servers");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void fetchServers();
+  }, []);
+
+  useEffect(() => {
+    function handleSelectServer(event: Event) {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === "number" && Number.isInteger(detail)) {
+        setSelectedId(detail);
+      }
+    }
+    window.addEventListener("utility:select-server", handleSelectServer);
+    return () =>
+      window.removeEventListener("utility:select-server", handleSelectServer);
+  }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      writeStoredValue(
+        "utility.servers.selectedId",
+        selectedId !== null ? String(selectedId) : null
+      );
+    }
+  }, [loading, selectedId]);
+
+  useEffect(() => {
+    writeStoredValue("utility.servers.split", String(splitPercent));
+  }, [splitPercent]);
+
+  useEffect(() => {
+    writeStoredValue("utility.servers.collapsed", collapsedPane);
+  }, [collapsedPane]);
+
+  const activeServer = useMemo(
+    () =>
+      servers.find((server) => server.id === selectedId) ?? servers[0] ?? null,
+    [servers, selectedId]
+  );
+
+  const activeRun = activeServer ? runs[activeServer.id] : undefined;
+  const activeHistory = activeServer
+    ? (historyByServer[activeServer.id] ?? [])
+    : [];
+  const selectedHistoryId = activeServer
+    ? (selectedRunIdByServer[activeServer.id] ?? null)
+    : null;
+  const selectedHistoryRun = useMemo(() => {
+    if (activeHistory.length === 0) return undefined;
+    if (selectedHistoryId !== null) {
+      return (
+        activeHistory.find((item) => item.id === selectedHistoryId) ??
+        activeHistory[0]
+      );
+    }
+    return activeHistory[0];
+  }, [activeHistory, selectedHistoryId]);
+
+  const displayedRun:
+    | {
+        status: ServerRunStatus;
+        output: string;
+        code?: number;
+        startedAt?: string;
+      }
+    | undefined = activeRun
+    ? activeRun
+    : selectedHistoryRun
+      ? {
+          status: selectedHistoryRun.status,
+          output: selectedHistoryRun.output ?? "",
+          code: selectedHistoryRun.exitCode ?? undefined,
+          startedAt: selectedHistoryRun.startedAt,
+        }
+      : undefined;
+
+  async function handleSelectHistoryRun(serverId: number, item: ServerRun) {
+    setRuns((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    setSelectedRunIdByServer((prev) => ({ ...prev, [serverId]: item.id }));
+
+    if (item.output !== null) return;
+    try {
+      setLoadingRunId(item.id);
+      const full = await getServerRun(serverId, item.id);
+      setHistoryByServer((prev) => ({
+        ...prev,
+        [serverId]: (prev[serverId] ?? []).map((entry) =>
+          entry.id === full.id ? full : entry
+        ),
+      }));
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to load run output"
+      );
+    } finally {
+      setLoadingRunId((prev) => (prev === item.id ? null : prev));
+    }
+  }
+
+  async function refreshServerHistory(serverId: number) {
+    try {
+      const list = await listServerRuns(serverId);
+      setHistoryByServer((prev) => ({ ...prev, [serverId]: list }));
+    } catch {
+      // Ignore background history fetch failures
+    }
+  }
+
+  useEffect(() => {
+    const serverId = activeServer?.id;
+    if (!serverId) return;
+    let cancelled = false;
+    listServerRuns(serverId)
+      .then((list) => {
+        if (!cancelled) {
+          setHistoryByServer((prev) => ({ ...prev, [serverId]: list }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServer?.id]);
+
+  const reattachedServerId =
+    streamingServerIdRef.current !== null
+      ? null
+      : (Object.values(runs).find((item) => item.status === "running")
+          ?.serverId ?? null);
+
+  useEffect(() => {
+    if (reattachedServerId === null) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const active = await getActiveServerRun();
+        if (active && active.serverId === reattachedServerId) {
+          setRuns((prev) => ({
+            ...prev,
+            [active.serverId]: {
+              serverId: active.serverId,
+              output: active.output,
+              status: "running",
+            },
+          }));
+        } else {
+          setRuns((prev) => {
+            const next = { ...prev };
+            delete next[reattachedServerId];
+            return next;
+          });
+          void refreshServerHistory(reattachedServerId);
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [reattachedServerId]);
+
+  useEffect(() => {
+    const el = outputRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [displayedRun?.output]);
+
+  useEffect(() => {
+    if (!resizing) return;
+
+    const previousCursor = document.body.style.cursor;
+    const previousSelect = document.body.style.userSelect;
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+
+    function handlePointerMove(event: PointerEvent) {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      setSplitPercent(
+        clampSplit(((event.clientY - rect.top) / rect.height) * 100)
+      );
+    }
+
+    function stopResizing() {
+      setResizing(false);
+    }
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", stopResizing);
+    window.addEventListener("pointercancel", stopResizing);
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousSelect;
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", stopResizing);
+      window.removeEventListener("pointercancel", stopResizing);
+    };
+  }, [resizing]);
+
+  function handleDividerPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    setResizing(true);
+  }
+
+  function handleDividerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSplitPercent((prev) => clampSplit(prev - 2));
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSplitPercent((prev) => clampSplit(prev + 2));
+    }
+  }
+
+  const isAnyRunning = Object.values(runs).some(
+    (item) => item.status === "running"
+  );
+
+  function openAddDialog() {
+    setEditingServer(null);
+    setDialogOpen(true);
+  }
+
+  function openEditDialog(server: Server) {
+    setEditingServer(server);
+    setDialogOpen(true);
+  }
+
+  function handleSaved(saved: Server, isEdit: boolean) {
+    setServers((prev) =>
+      isEdit
+        ? prev.map((server) => (server.id === saved.id ? saved : server))
+        : [...prev, saved]
+    );
+    setSelectedId(saved.id);
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    try {
+      setDeleting(true);
+      await deleteServer(deleteTarget.id);
+      setServers((prev) => {
+        const next = prev.filter((server) => server.id !== deleteTarget.id);
+        if (selectedId === deleteTarget.id) {
+          setSelectedId(next[0]?.id ?? null);
+        }
+        return next;
+      });
+      setRuns((prev) => {
+        const next = { ...prev };
+        delete next[deleteTarget.id];
+        return next;
+      });
+      toast.success(`Deleted "${deleteTarget.name}"`);
+      setDeleteTarget(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete server");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function handleCopySsh(server: Server) {
+    void navigator.clipboard?.writeText(formatSshTarget(server));
+    toast.success("Copied SSH command");
+  }
+
+  async function handleDuplicate(server: Server) {
+    if (duplicating) return;
+    try {
+      setDuplicating(true);
+      const created = await duplicateServer(server.id);
+      setServers((prev) => [...prev, created]);
+      setSelectedId(created.id);
+      toast.success(`Duplicated "${server.name}"`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to duplicate server"
+      );
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
+  async function persistServerOrder(nextServers: Server[], previous: Server[]) {
+    setServers(nextServers);
+    try {
+      await reorderServers(nextServers.map((server) => server.id));
+    } catch (err) {
+      setServers(previous);
+      toast.error(
+        err instanceof Error ? err.message : "Failed to reorder servers"
+      );
+    }
+  }
+
+  function handleServerDragStart(
+    event: ReactDragEvent<HTMLDivElement>,
+    serverId: number
+  ) {
+    event.dataTransfer.setData("text/plain", String(serverId));
+    event.dataTransfer.effectAllowed = "move";
+    setDraggingServerId(serverId);
+  }
+
+  function handleServerDragOver(
+    event: ReactDragEvent<HTMLDivElement>,
+    targetId: number
+  ) {
+    if (draggingServerId === null || draggingServerId === targetId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const edge: DropEdge =
+      event.clientY - rect.top > rect.height / 2 ? "after" : "before";
+    setServerDropHint((prev) =>
+      prev?.id === targetId && prev.edge === edge ? prev : { id: targetId, edge }
+    );
+  }
+
+  async function handleServerDrop(
+    event: ReactDragEvent<HTMLDivElement>,
+    targetId: number
+  ) {
+    event.preventDefault();
+    const draggedId =
+      draggingServerId ?? Number(event.dataTransfer.getData("text/plain"));
+    const edge = serverDropHint?.edge ?? "before";
+    setDraggingServerId(null);
+    setServerDropHint(null);
+    if (!Number.isInteger(draggedId) || draggedId === targetId) return;
+    const next = moveServer(servers, draggedId, targetId, edge);
+    if (next !== servers) {
+      await persistServerOrder(next, servers);
+    }
+  }
+
+  function handleServerReorderKey(
+    event: ReactKeyboardEvent<HTMLSpanElement>,
+    serverId: number
+  ) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const index = servers.findIndex((server) => server.id === serverId);
+    if (index === -1) return;
+    const targetIndex = event.key === "ArrowUp" ? index - 1 : index + 1;
+    const target = servers[targetIndex];
+    if (!target) return;
+    const edge: DropEdge = event.key === "ArrowUp" ? "before" : "after";
+    const next = moveServer(servers, serverId, target.id, edge);
+    if (next !== servers) {
+      void persistServerOrder(next, servers);
+    }
+  }
+
+  async function handleTestSavedServer(server: Server) {
+    if (testingId !== null) return;
+    try {
+      setTestingId(server.id);
+      const res = await testServerConnection({
+        serverId: server.id,
+        host: server.host,
+        port: server.port,
+        username: server.username,
+        identityFile: server.identityFile,
+      });
+      if (res.ok) toast.success(res.message);
+      else toast.error(res.message);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to test connection"
+      );
+    } finally {
+      setTestingId(null);
+    }
+  }
+
+  async function handleStop(server: Server) {
+    if (stoppingId === server.id) return;
+    try {
+      setStoppingId(server.id);
+      stopRequestedRef.current.add(server.id);
+      await stopServerRun(server.id);
+      toast.info(`Stopping commands on ${server.name}...`);
+    } catch (err) {
+      stopRequestedRef.current.delete(server.id);
+      toast.error(err instanceof Error ? err.message : "Failed to stop run");
+    } finally {
+      setStoppingId(null);
+    }
+  }
+
+  async function handleClearOutput(serverId: number) {
+    setRuns((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    setSelectedRunIdByServer((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+    setHistoryByServer((prev) => ({ ...prev, [serverId]: [] }));
+    try {
+      await clearServerRuns(serverId);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to clear run history"
+      );
+    }
+  }
+
+  async function handleRun(server: Server) {
+    setCollapsedPane((prev) => (prev === "terminal" ? null : prev));
+    stopRequestedRef.current.delete(server.id);
+    streamingServerIdRef.current = server.id;
+    setSelectedRunIdByServer((prev) => ({ ...prev, [server.id]: null }));
+    setRuns((prev) => ({
+      ...prev,
+      [server.id]: { serverId: server.id, output: "", status: "running" },
+    }));
+    let exitCode: number | null = null;
+
+    try {
+      await runServer(server.id, (event) => {
+        if (event.type === "stdout" || event.type === "stderr") {
+          setRuns((prev) => {
+            const current = prev[server.id];
+            if (!current) return prev;
+            return {
+              ...prev,
+              [server.id]: {
+                ...current,
+                output: appendOutput(current.output, event.data),
+              },
+            };
+          });
+        } else if (event.type === "error") {
+          setRuns((prev) => {
+            const current = prev[server.id];
+            if (!current) return prev;
+            return {
+              ...prev,
+              [server.id]: {
+                ...current,
+                output: appendOutput(current.output, `\n${event.message}\n`),
+              },
+            };
+          });
+        } else if (event.type === "exit") {
+          exitCode = event.code;
+        }
+      });
+
+      const wasStopped = stopRequestedRef.current.delete(server.id);
+      const succeeded = !wasStopped && exitCode === 0;
+      const finalStatus: ServerRunStatus = wasStopped
+        ? "stopped"
+        : succeeded
+          ? "success"
+          : "failed";
+      setRuns((prev) => {
+        const current = prev[server.id];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [server.id]: {
+            ...current,
+            status: finalStatus,
+            code: exitCode ?? undefined,
+          },
+        };
+      });
+      if (wasStopped) {
+        toast.info(`Stopped commands on ${server.name}`);
+      } else if (succeeded) {
+        toast.success(`Commands finished on ${server.name}`);
+      } else {
+        toast.error(
+          `Commands failed on ${server.name}${
+            exitCode !== null ? ` (exit ${exitCode})` : ""
+          }`
+        );
+      }
+      void refreshServerHistory(server.id);
+    } catch (err) {
+      stopRequestedRef.current.delete(server.id);
+      const message = err instanceof Error ? err.message : "Run failed";
+      setRuns((prev) => {
+        const current = prev[server.id];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [server.id]: {
+            ...current,
+            status: "failed",
+            output: appendOutput(current.output, `\n${message}\n`),
+          },
+        };
+      });
+      toast.error(message);
+      void refreshServerHistory(server.id);
+    } finally {
+      if (streamingServerIdRef.current === server.id) {
+        streamingServerIdRef.current = null;
+      }
+    }
+  }
+
+  return (
+    <div className="flex min-h-full flex-col lg:h-full">
+      {loading ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+          Loading servers...
+        </div>
+      ) : servers.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+            <ServerIcon className="size-5" />
+          </div>
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              No servers saved yet
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add a server and the commands to run on it.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="gap-1.5"
+            onClick={openAddDialog}
+          >
+            <Plus className="size-3.5" />
+            Add server
+          </Button>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 lg:w-72 lg:border-r lg:border-b-0">
+            <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/60 px-4">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                  Servers
+                </span>
+                <Badge variant="secondary" className="tabular-nums">
+                  {servers.length}
+                </Badge>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={openAddDialog}
+                title="Add server"
+                aria-label="Add server"
+                className="size-7 text-muted-foreground hover:text-foreground"
+              >
+                <Plus className="size-4" />
+              </Button>
+            </div>
+
+            <div className="flex gap-1 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto">
+              {servers.map((server) => {
+                const isActive = activeServer?.id === server.id;
+                const serverRunStatus =
+                  runs[server.id]?.status ??
+                  historyByServer[server.id]?.[0]?.status;
+                const dropEdge =
+                  serverDropHint?.id === server.id ? serverDropHint.edge : null;
+                return (
+                  <div
+                    key={server.id}
+                    draggable
+                    onDragStart={(event) =>
+                      handleServerDragStart(event, server.id)
+                    }
+                    onDragOver={(event) =>
+                      handleServerDragOver(event, server.id)
+                    }
+                    onDragLeave={() => {
+                      setServerDropHint((prev) =>
+                        prev?.id === server.id ? null : prev
+                      );
+                    }}
+                    onDrop={(event) => void handleServerDrop(event, server.id)}
+                    onDragEnd={() => {
+                      setDraggingServerId(null);
+                      setServerDropHint(null);
+                    }}
+                    className={cn(
+                      "group flex shrink-0 items-center gap-1 rounded-lg pl-1.5 transition-colors",
+                      isActive
+                        ? "bg-background shadow-2xs ring-1 ring-border/70"
+                        : "hover:bg-muted/60",
+                      draggingServerId === server.id && "opacity-40",
+                      dropEdge === "before" &&
+                        "shadow-[inset_0_2px_0_var(--primary)]",
+                      dropEdge === "after" &&
+                        "shadow-[inset_0_-2px_0_var(--primary)]"
+                    )}
+                  >
+                    <span
+                      tabIndex={0}
+                      aria-label={`Reorder ${server.name}. Use the arrow keys to move it.`}
+                      title="Drag to reorder server"
+                      onKeyDown={(event) =>
+                        handleServerReorderKey(event, server.id)
+                      }
+                      className="flex shrink-0 cursor-grab items-center rounded-sm text-muted-foreground/45 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+                    >
+                      <GripVertical className="size-3.5" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(server.id)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2.5 pr-3 pl-1 text-left"
+                    >
+                      <StatusDot status={serverRunStatus} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {server.name}
+                        </div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {server.username}@{server.host}:{server.port}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+
+          {activeServer && (
+            <div className="flex min-w-0 flex-1 flex-col bg-background">
+              <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <h2 className="truncate text-sm font-semibold text-foreground">
+                    {activeServer.name}
+                  </h2>
+                  {displayedRun && displayedRun.status !== "running" && (
+                    <Badge
+                      variant={
+                        displayedRun.status === "success"
+                          ? "secondary"
+                          : displayedRun.status === "stopped"
+                            ? "outline"
+                            : "destructive"
+                      }
+                    >
+                      {displayedRun.status === "success"
+                        ? "Success"
+                        : displayedRun.status === "stopped"
+                          ? "Stopped"
+                          : "Failed"}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {activeRun?.status === "running" ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      className="gap-1.5"
+                      onClick={() => void handleStop(activeServer)}
+                      disabled={stoppingId === activeServer.id}
+                    >
+                      {stoppingId === activeServer.id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Square className="size-3 fill-current" />
+                      )}
+                      {stoppingId === activeServer.id ? "Stopping..." : "Stop"}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => setRunTarget(activeServer)}
+                      disabled={isAnyRunning}
+                    >
+                      <Play className="size-3.5" />
+                      Run
+                    </Button>
+                  )}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Server actions"
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem
+                        disabled={testingId === activeServer.id}
+                        onClick={() => void handleTestSavedServer(activeServer)}
+                      >
+                        <PlugZap className="size-3.5" />
+                        {testingId === activeServer.id
+                          ? "Testing connection..."
+                          : "Test connection"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => handleCopySsh(activeServer)}
+                      >
+                        <Copy className="size-3.5" />
+                        Copy SSH command
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => openEditDialog(activeServer)}
+                      >
+                        <Pencil className="size-3.5" />
+                        Edit server
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={duplicating}
+                        onClick={() => void handleDuplicate(activeServer)}
+                      >
+                        <CopyPlus className="size-3.5" />
+                        Duplicate server
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => setDeleteTarget(activeServer)}
+                        className="text-destructive focus:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                        Delete server
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-muted-foreground"
+                    onClick={() =>
+                      setCollapsedPane((prev) =>
+                        prev === "commands" ? null : "commands"
+                      )
+                    }
+                    title={
+                      collapsedPane === "commands"
+                        ? "Expand Commands"
+                        : "Collapse Commands"
+                    }
+                    aria-label={
+                      collapsedPane === "commands"
+                        ? "Expand Commands"
+                        : "Collapse Commands"
+                    }
+                    aria-expanded={collapsedPane !== "commands"}
+                  >
+                    <PanelTop className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                ref={splitContainerRef}
+                style={{ "--split": `${splitPercent}%` } as CSSProperties}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <div
+                  className={cn(
+                    "flex flex-col",
+                    collapsedPane === "commands"
+                      ? "shrink-0 border-b border-border/70"
+                      : collapsedPane === "terminal"
+                        ? "min-h-44 flex-1 lg:min-h-0"
+                        : "min-h-44 lg:h-[calc(var(--split)-3px)] lg:min-h-0 lg:shrink-0 lg:grow-0"
+                  )}
+                >
+                  {collapsedPane !== "commands" && (
+                    <div className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[13px] leading-[22px] [font-variant-ligatures:none]">
+                      {activeServer.commands.split("\n").map((line, idx) => (
+                        <div key={idx} className="flex px-3">
+                          <span className="w-8 shrink-0 pr-3 text-right text-xs text-muted-foreground/60 select-none tabular-nums">
+                            {idx + 1}
+                          </span>
+                          <span className="whitespace-pre text-foreground">
+                            {line}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {collapsedPane === null && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 shrink-0 border-y border-border/70 bg-muted/40 lg:hidden"
+                    />
+                    <div
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label="Resize Commands and Terminal Output panels"
+                      aria-valuemin={MIN_SPLIT_PERCENT}
+                      aria-valuemax={MAX_SPLIT_PERCENT}
+                      aria-valuenow={Math.round(splitPercent)}
+                      tabIndex={0}
+                      onPointerDown={handleDividerPointerDown}
+                      onDoubleClick={() => setSplitPercent(50)}
+                      onKeyDown={handleDividerKeyDown}
+                      title="Drag to resize (double-click to reset)"
+                      className={cn(
+                        "hidden h-1.5 shrink-0 cursor-row-resize border-y border-border/70 bg-muted/40 transition-colors hover:bg-muted/80 focus-visible:bg-primary/20 focus-visible:outline-none lg:block",
+                        resizing && "bg-primary/20"
+                      )}
+                    />
+                  </>
+                )}
+
+                <div
+                  className={cn(
+                    "flex flex-col bg-zinc-950 text-zinc-100",
+                    collapsedPane === "terminal"
+                      ? "shrink-0 border-t border-border/70"
+                      : "min-h-52 flex-1 lg:min-h-0"
+                  )}
+                >
+                  <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-5 text-xs text-zinc-400">
+                    <span className="flex items-center gap-2">
+                      <Terminal className="size-3.5 shrink-0" />
+                      <span>Terminal Output</span>
+                      {activeHistory.length > 0 &&
+                        activeRun?.status !== "running" && (
+                          <DropdownMenu
+                            onOpenChange={(open) => {
+                              if (!open) setShowAllRuns(false);
+                            }}
+                          >
+                            <DropdownMenuTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label="Run history"
+                                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-white/5 px-2 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 hover:text-zinc-100 focus-visible:ring-1 focus-visible:ring-white/30 focus-visible:outline-none"
+                              >
+                                <History className="size-3 text-zinc-400" />
+                                <span>
+                                  {selectedHistoryRun?.id === activeHistory[0]?.id
+                                    ? "Latest"
+                                    : selectedHistoryRun
+                                      ? formatRunTimestamp(
+                                          selectedHistoryRun.startedAt
+                                        )
+                                      : "History"}
+                                </span>
+                                {activeHistory.length > 1 && (
+                                  <span className="rounded bg-white/10 px-1 text-[10px] text-zinc-400 tabular-nums">
+                                    {activeHistory.length}
+                                  </span>
+                                )}
+                                <ChevronDown className="size-3 text-zinc-400" />
+                              </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="start"
+                              className="w-64 border-white/15 bg-zinc-900 p-1 text-zinc-200"
+                            >
+                              {(showAllRuns
+                                ? activeHistory
+                                : activeHistory.slice(0, 3)
+                              ).map((item, idx) => {
+                                const isCurrent =
+                                  selectedHistoryRun?.id === item.id;
+                                const statusLabel =
+                                  item.status === "success"
+                                    ? "Completed"
+                                    : item.status === "stopped"
+                                      ? "Stopped"
+                                      : item.status === "running"
+                                        ? "Running"
+                                        : item.exitCode !== null
+                                          ? `Failed (${item.exitCode})`
+                                          : "Failed";
+                                return (
+                                  <DropdownMenuItem
+                                    key={item.id}
+                                    onClick={() =>
+                                      void handleSelectHistoryRun(
+                                        activeServer.id,
+                                        item
+                                      )
+                                    }
+                                    className={cn(
+                                      "flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 text-xs text-zinc-200 focus:bg-white/10 focus:text-white",
+                                      isCurrent && "bg-white/10 font-medium"
+                                    )}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <StatusDot status={item.status} />
+                                      <span className="truncate">
+                                        {statusLabel}
+                                      </span>
+                                      {idx === 0 && (
+                                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                                          Latest
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-400">
+                                      <span>
+                                        {formatRunTimestamp(item.startedAt)}
+                                      </span>
+                                      {isCurrent && (
+                                        <Check className="size-3.5 text-zinc-100" />
+                                      )}
+                                    </div>
+                                  </DropdownMenuItem>
+                                );
+                              })}
+                              {!showAllRuns && activeHistory.length > 3 && (
+                                <>
+                                  <DropdownMenuSeparator className="bg-white/10" />
+                                  <DropdownMenuItem
+                                    onSelect={(event) => {
+                                      event.preventDefault();
+                                      setShowAllRuns(true);
+                                    }}
+                                    className="cursor-pointer justify-center py-1.5 text-[11px] text-zinc-400 focus:bg-white/10 focus:text-zinc-200"
+                                  >
+                                    Show {activeHistory.length - 3} more
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {displayedRun && (
+                        <span
+                          className={cn(
+                            displayedRun.status === "success" &&
+                              "text-emerald-400",
+                            displayedRun.status === "failed" && "text-red-400",
+                            (displayedRun.status === "running" ||
+                              displayedRun.status === "stopped") &&
+                              "text-amber-400"
+                          )}
+                        >
+                          {displayedRun.status === "running"
+                            ? "Running"
+                            : displayedRun.status === "success"
+                              ? "Completed"
+                              : displayedRun.status === "stopped"
+                                ? "Stopped"
+                                : `Failed${
+                                    displayedRun.code !== undefined
+                                      ? ` (exit ${displayedRun.code})`
+                                      : ""
+                                  }`}
+                        </span>
+                      )}
+                      {displayedRun?.output && collapsedPane !== "terminal" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(
+                              displayedRun.output
+                            );
+                            toast.success("Copied terminal output");
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
+                        >
+                          <Copy className="size-3" />
+                          Copy
+                        </button>
+                      )}
+                      {displayedRun &&
+                        displayedRun.status !== "running" &&
+                        collapsedPane !== "terminal" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleClearOutput(activeServer.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
+                          >
+                            <Eraser className="size-3" />
+                            Clear
+                          </button>
+                        )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-7 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 dark:hover:bg-white/10"
+                        onClick={() =>
+                          setCollapsedPane((prev) =>
+                            prev === "terminal" ? null : "terminal"
+                          )
+                        }
+                        title={
+                          collapsedPane === "terminal"
+                            ? "Expand Terminal Output"
+                            : "Collapse Terminal Output"
+                        }
+                        aria-label={
+                          collapsedPane === "terminal"
+                            ? "Expand Terminal Output"
+                            : "Collapse Terminal Output"
+                        }
+                        aria-expanded={collapsedPane !== "terminal"}
+                      >
+                        <PanelBottom className="size-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  {collapsedPane !== "terminal" && (
+                    <pre
+                      ref={outputRef}
+                      className="min-h-0 flex-1 overflow-auto px-5 py-3 font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap [font-variant-ligatures:none]"
+                    >
+                      {loadingRunId !== null &&
+                      loadingRunId === selectedHistoryRun?.id &&
+                      !activeRun
+                        ? "Loading output..."
+                        : displayedRun
+                          ? displayedRun.output ||
+                            (displayedRun.status === "running"
+                              ? "Connecting..."
+                              : "No output.")
+                          : "Click Run to execute these commands and stream output here."}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ServerFormDialog
+        open={dialogOpen}
+        server={editingServer}
+        onOpenChange={setDialogOpen}
+        onSaved={handleSaved}
+      />
+
+      <AlertDialog
+        open={runTarget !== null}
+        onOpenChange={(open) => !open && setRunTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Run commands on {runTarget?.name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This connects to{" "}
+              <span className="font-mono text-foreground">
+                {runTarget?.username}@{runTarget?.host}
+              </span>{" "}
+              and runs all saved commands. It may change or delete data on that
+              server.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const target = runTarget;
+                setRunTarget(null);
+                if (target) void handleRun(target);
+              }}
+            >
+              Run commands
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete server</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete{" "}
+              <span className="font-semibold text-foreground">
+                {deleteTarget?.name}
+              </span>
+              ? This removes the saved host and commands. Nothing is changed on
+              the server itself.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleDelete()}
+              disabled={deleting}
+              className="bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
