@@ -116,16 +116,21 @@ export function CommandPalette({
       },
     ];
 
+    const resolvedDark =
+      theme === "dark" ||
+      (theme === "system" &&
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+
     const prefItems: CommandItem[] = [
       {
         id: "pref-theme",
         group: "Preferences",
-        label:
-          theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme",
-        keywords: "theme appearance dark light mode",
-        icon: theme === "dark" ? Sun : Moon,
+        label: resolvedDark ? "Switch to Light theme" : "Switch to Dark theme",
+        keywords: "theme appearance dark light system mode",
+        icon: resolvedDark ? Sun : Moon,
         onSelect: () =>
-          closeAndRun(() => onSelectTheme(theme === "dark" ? "light" : "dark")),
+          closeAndRun(() => onSelectTheme(resolvedDark ? "light" : "dark")),
       },
     ];
 

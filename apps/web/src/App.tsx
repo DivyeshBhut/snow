@@ -31,7 +31,7 @@ const SettingsPage = lazy(() =>
   }))
 );
 
-export type Theme = "light" | "dark";
+export type Theme = "system" | "light" | "dark";
 
 const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
@@ -41,10 +41,10 @@ const PAGE_TITLES: Record<ActiveMenu, string> = {
 };
 
 function getInitialTheme(): Theme {
-  if (typeof window === "undefined") return "light";
+  if (typeof window === "undefined") return "system";
   const saved = localStorage.getItem("theme");
-  if (saved === "dark" || saved === "light") return saved;
-  return "light";
+  if (saved === "system" || saved === "dark" || saved === "light") return saved;
+  return "system";
 }
 
 function parseMenuHash(hash: string): ActiveMenu | null {
@@ -104,8 +104,19 @@ export function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle("dark", theme === "dark");
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    function applyTheme() {
+      const dark = theme === "dark" || (theme === "system" && media.matches);
+      root.classList.toggle("dark", dark);
+    }
+
+    applyTheme();
     localStorage.setItem("theme", theme);
+
+    if (theme !== "system") return;
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
   }, [theme]);
 
   useEffect(() => {

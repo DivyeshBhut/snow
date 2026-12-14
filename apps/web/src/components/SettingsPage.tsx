@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Download, Loader2, Moon, RotateCcw, Sun, Upload } from "lucide-react";
+import { Download, Loader2, RotateCcw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import type { Theme } from "@/App";
@@ -14,13 +14,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   backupDataSchema,
   exportBackup,
@@ -40,6 +33,79 @@ type DatabaseStatus = "checking" | "connected" | "unavailable";
 interface SettingsPageProps {
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
+}
+
+const THEME_OPTIONS: { id: Theme; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+];
+
+function ThemeSegmentedControl({
+  value,
+  onChange,
+}: {
+  value: Theme;
+  onChange: (theme: Theme) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Theme appearance"
+      className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/60 p-0.5"
+    >
+      {THEME_OPTIONS.map((option) => {
+        const active = value === option.id;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.id)}
+            className={cn(
+              "h-7 cursor-pointer rounded-md px-3 text-xs font-medium transition-colors",
+              active
+                ? "bg-background text-foreground shadow-2xs ring-1 ring-border/60"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function DatabaseStatusBadge({ status }: { status: DatabaseStatus }) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        "gap-1.5 text-xs",
+        status === "connected" &&
+          "border-[#82CB97] bg-[#E1F3E6] text-[#05972E] dark:border-[#05972E]/50 dark:bg-[#05972E]/20 dark:text-[#6EE795]",
+        status === "unavailable" &&
+          "border-destructive/40 bg-destructive/10 text-destructive",
+        status === "checking" && "text-muted-foreground"
+      )}
+    >
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          status === "connected" && "bg-[#05972E] dark:bg-[#6EE795]",
+          status === "unavailable" && "bg-destructive",
+          status === "checking" && "animate-pulse bg-muted-foreground"
+        )}
+      />
+      {status === "checking"
+        ? "Checking"
+        : status === "connected"
+          ? "Connected"
+          : "Unavailable"}
+    </Badge>
+  );
 }
 
 export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
@@ -126,63 +192,47 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
     };
   }, []);
 
+  const endpointOrigin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : "http://localhost:4001";
+
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <h1 className="text-lg font-semibold tracking-tight text-foreground">
           Settings
         </h1>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          Workspace preferences and system status.
+          Workspace preferences, data backups, and system health.
         </p>
       </div>
 
-      <Card className="max-w-xl">
-        <CardHeader>
-          <CardTitle className="text-base">Appearance</CardTitle>
-          <CardDescription>
-            Choose how Utility looks. Your preference is saved locally.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => onThemeChange("light")}
-              aria-pressed={theme === "light"}
-              className={cn(
-                "flex cursor-pointer items-center gap-2.5 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors",
-                theme === "light"
-                  ? "border-primary bg-primary/5 text-foreground"
-                  : "border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-              )}
-            >
-              <Sun className="size-4 shrink-0" />
-              Light
-            </button>
-            <button
-              type="button"
-              onClick={() => onThemeChange("dark")}
-              aria-pressed={theme === "dark"}
-              className={cn(
-                "flex cursor-pointer items-center gap-2.5 rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors",
-                theme === "dark"
-                  ? "border-primary bg-primary/5 text-foreground"
-                  : "border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-              )}
-            >
-              <Moon className="size-4 shrink-0" />
-              Dark
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+      <section className="space-y-2">
+        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+          Workspace
+        </h2>
+        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
-              <p className="text-sm font-medium text-foreground">
+              <div className="text-sm font-medium text-foreground">
+                Appearance
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Choose system, light, or dark theme.
+              </div>
+            </div>
+            <ThemeSegmentedControl value={theme} onChange={onThemeChange} />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-foreground">
                 Panel layout
-              </p>
-              <p className="text-xs text-muted-foreground">
+              </div>
+              <div className="text-xs text-muted-foreground">
                 Restore default split sizes, expanded panes, and selections.
-              </p>
+              </div>
             </div>
             <Button
               type="button"
@@ -198,94 +248,98 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
               Reset layout
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <Card className="max-w-xl">
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="text-base">System</CardTitle>
-            <Badge
+      <section className="space-y-2">
+        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+          Backup &amp; Restore
+        </h2>
+        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-foreground">
+                Export workspace
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Download Links, folder order, and Server configs (passwords
+                excluded).
+              </div>
+            </div>
+            <Button
+              type="button"
               variant="outline"
-              className={
-                databaseStatus === "connected"
-                  ? "border-[#82CB97] bg-[#E1F3E6] text-[#05972E] dark:border-[#05972E]/50 dark:bg-[#05972E]/20 dark:text-[#6EE795]"
-                  : databaseStatus === "unavailable"
-                    ? "border-destructive/40 bg-destructive/10 text-destructive"
-                    : "text-muted-foreground"
-              }
+              size="sm"
+              onClick={() => void handleExport()}
+              disabled={exporting}
+              className="gap-1.5"
             >
-              {databaseStatus === "checking"
-                ? "Checking..."
-                : databaseStatus === "connected"
-                  ? "Database connected"
-                  : "Database unavailable"}
-            </Badge>
+              {exporting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              {exporting ? "Exporting..." : "Export JSON"}
+            </Button>
           </div>
-          <CardDescription>
-            API and database run from the local workspace.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">API</span>
-            <span className="font-mono text-[12.5px] text-foreground">
-              http://localhost:4001
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-foreground">
+                Import backup
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Merge new entries or replace your current workspace from JSON.
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+              className="gap-1.5"
+            >
+              <Upload className="size-3.5" />
+              Import JSON
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-2">
+        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+          System
+        </h2>
+        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="text-sm font-medium text-foreground">
+              Database status
+            </span>
+            <DatabaseStatusBadge status={databaseStatus} />
+          </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="text-sm text-muted-foreground">Endpoint</span>
+            <span className="font-mono text-xs text-foreground">
+              {endpointOrigin}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">Database</span>
-            <span className="font-mono text-[12.5px] text-foreground">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="text-sm text-muted-foreground">Storage</span>
+            <span className="font-mono text-xs text-foreground">
               PostgreSQL · utility_db
             </span>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <Card className="max-w-xl">
-        <CardHeader>
-          <CardTitle className="text-base">Backup &amp; Restore</CardTitle>
-          <CardDescription>
-            Export or restore your Links, folder order, and Server configs.
-            Saved SSH passwords are excluded for security.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2.5">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="sr-only"
-            onChange={(event) => void handleFileSelected(event)}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleExport()}
-            disabled={exporting}
-            className="gap-1.5"
-          >
-            {exporting ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Download className="size-3.5" />
-            )}
-            {exporting ? "Exporting..." : "Export backup"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importing}
-            className="gap-1.5"
-          >
-            <Upload className="size-3.5" />
-            Import backup
-          </Button>
-        </CardContent>
-      </Card>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="sr-only"
+        onChange={(event) => void handleFileSelected(event)}
+      />
 
       <AlertDialog
         open={pendingBackup !== null}
