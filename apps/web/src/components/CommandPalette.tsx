@@ -236,13 +236,13 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="top-[20%] max-w-lg translate-y-0 gap-0 overflow-hidden p-0"
+        className="top-[20%] max-w-lg translate-y-0 gap-0 overflow-hidden rounded-2xl p-0"
       >
         <DialogTitle className="sr-only">Quick Switcher</DialogTitle>
         <DialogDescription className="sr-only">
           Jump to pages, servers, link folders, or open saved links.
         </DialogDescription>
-        <div className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
+        <div className="flex items-center gap-2.5 border-b border-border/70 px-4 py-3">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             type="text"
@@ -254,9 +254,14 @@ export function CommandPalette({
             aria-label="Search commands"
             className="h-7 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
-          <kbd className="hidden rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-block">
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close quick switcher"
+            className="hidden cursor-pointer items-center justify-center rounded-full border border-border bg-background/80 px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide text-muted-foreground shadow-2xs transition-colors hover:bg-accent hover:text-foreground sm:inline-flex dark:bg-card/80"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
         <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (

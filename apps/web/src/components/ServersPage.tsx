@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type UIEvent as ReactUIEvent,
 } from "react";
 import {
   Check,
@@ -63,6 +64,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { HoverTooltip } from "@/components/ui/tooltip";
 import { moveServer, type DropEdge } from "@/lib/moveServer";
 import {
   clearServerRuns,
@@ -89,6 +91,10 @@ import {
   writeStoredValue,
 } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import {
+  formatTerminalOutput,
+  parseTerminalSegments,
+} from "@/lib/terminalOutput";
 
 const MAX_OUTPUT_CHARS = 200_000;
 const MIN_SPLIT_PERCENT = 20;
@@ -560,7 +566,9 @@ export function ServersPage() {
   } | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const commandGutterRef = useRef<HTMLDivElement>(null);
   const outputRef = useRef<HTMLPreElement>(null);
+  const stickToBottomRef = useRef(true);
   const streamingServerIdRef = useRef<number | null>(null);
 
   async function fetchServers() {
@@ -632,6 +640,69 @@ export function ServersPage() {
     [servers, selectedId]
   );
 
+  const [commandsDraft, setCommandsDraft] = useState("");
+  const [savingCommands, setSavingCommands] = useState(false);
+
+  useEffect(() => {
+    setCommandsDraft(activeServer?.commands ?? "");
+  }, [activeServer?.id, activeServer?.commands]);
+
+  const commandsDirty = activeServer
+    ? commandsDraft !== activeServer.commands
+    : false;
+
+  const commandLineCount = useMemo(() => {
+    let count = 1;
+    let index = -1;
+    while ((index = commandsDraft.indexOf("\n", index + 1)) !== -1) {
+      count += 1;
+    }
+    return count;
+  }, [commandsDraft]);
+
+  const commandLineNumbers = useMemo(() => {
+    const lines: string[] = [];
+    for (let i = 1; i <= commandLineCount; i += 1) lines.push(String(i));
+    return lines.join("\n");
+  }, [commandLineCount]);
+
+  async function saveInlineCommands(
+    server: Server,
+    nextCommands: string,
+    { silent = false }: { silent?: boolean } = {}
+  ): Promise<Server | null> {
+    if (!nextCommands.trim()) {
+      toast.error("Commands cannot be empty");
+      setCommandsDraft(server.commands);
+      return null;
+    }
+    if (nextCommands === server.commands) return server;
+    try {
+      setSavingCommands(true);
+      const updated = await updateServer(server.id, {
+        name: server.name,
+        host: server.host,
+        port: server.port,
+        username: server.username,
+        identityFile: server.identityFile,
+        commands: nextCommands,
+      });
+      setServers((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setCommandsDraft(updated.commands);
+      if (!silent) toast.success("Saved commands");
+      return updated;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save commands"
+      );
+      return null;
+    } finally {
+      setSavingCommands(false);
+    }
+  }
+
   const activeRun = activeServer ? runs[activeServer.id] : undefined;
   const activeHistory = activeServer
     ? (historyByServer[activeServer.id] ?? [])
@@ -667,6 +738,16 @@ export function ServersPage() {
           startedAt: selectedHistoryRun.startedAt,
         }
       : undefined;
+
+  const formattedOutput = useMemo(
+    () => (displayedRun?.output ? formatTerminalOutput(displayedRun.output) : ""),
+    [displayedRun?.output]
+  );
+
+  const terminalSegments = useMemo(
+    () => (displayedRun?.output ? parseTerminalSegments(displayedRun.output) : []),
+    [displayedRun?.output]
+  );
 
   async function handleSelectHistoryRun(serverId: number, item: ServerRun) {
     setRuns((prev) => {
@@ -756,9 +837,22 @@ export function ServersPage() {
   }, [reattachedServerId]);
 
   useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [activeServer?.id, selectedHistoryId]);
+
+  useEffect(() => {
     const el = outputRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [displayedRun?.output]);
+
+  function handleOutputScroll() {
+    const el = outputRef.current;
+    if (!el) return;
+    stickToBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }
 
   useEffect(() => {
     if (!resizing) return;
@@ -1012,6 +1106,7 @@ export function ServersPage() {
 
   async function handleRun(server: Server) {
     setCollapsedPane((prev) => (prev === "terminal" ? null : prev));
+    stickToBottomRef.current = true;
     stopRequestedRef.current.delete(server.id);
     streamingServerIdRef.current = server.id;
     setSelectedRunIdByServer((prev) => ({ ...prev, [server.id]: null }));
@@ -1020,38 +1115,53 @@ export function ServersPage() {
       [server.id]: { serverId: server.id, output: "", status: "running" },
     }));
     let exitCode: number | null = null;
+    let pendingOutput = "";
+    let flushFrame: number | null = null;
+
+    function flushPendingOutput() {
+      if (flushFrame !== null) {
+        cancelAnimationFrame(flushFrame);
+        flushFrame = null;
+      }
+      if (!pendingOutput) return;
+      const chunk = pendingOutput;
+      pendingOutput = "";
+      setRuns((prev) => {
+        const current = prev[server.id];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [server.id]: {
+            ...current,
+            output: appendOutput(current.output, chunk),
+          },
+        };
+      });
+    }
+
+    function queueOutput(chunk: string) {
+      pendingOutput =
+        pendingOutput.length + chunk.length <= MAX_OUTPUT_CHARS
+          ? pendingOutput + chunk
+          : appendOutput(pendingOutput, chunk);
+      if (flushFrame === null) {
+        flushFrame = requestAnimationFrame(flushPendingOutput);
+      }
+    }
 
     try {
       await runServer(server.id, (event) => {
         if (event.type === "stdout" || event.type === "stderr") {
-          setRuns((prev) => {
-            const current = prev[server.id];
-            if (!current) return prev;
-            return {
-              ...prev,
-              [server.id]: {
-                ...current,
-                output: appendOutput(current.output, event.data),
-              },
-            };
-          });
+          queueOutput(event.data);
         } else if (event.type === "error") {
-          setRuns((prev) => {
-            const current = prev[server.id];
-            if (!current) return prev;
-            return {
-              ...prev,
-              [server.id]: {
-                ...current,
-                output: appendOutput(current.output, `\n${event.message}\n`),
-              },
-            };
-          });
+          queueOutput(`\n${event.message}\n`);
+          flushPendingOutput();
         } else if (event.type === "exit") {
           exitCode = event.code;
         }
       });
 
+      flushPendingOutput();
       const wasStopped = stopRequestedRef.current.delete(server.id);
       const succeeded = !wasStopped && exitCode === 0;
       const finalStatus: ServerRunStatus = wasStopped
@@ -1084,6 +1194,7 @@ export function ServersPage() {
       }
       void refreshServerHistory(server.id);
     } catch (err) {
+      flushPendingOutput();
       stopRequestedRef.current.delete(server.id);
       const message = err instanceof Error ? err.message : "Run failed";
       setRuns((prev) => {
@@ -1101,6 +1212,9 @@ export function ServersPage() {
       toast.error(message);
       void refreshServerHistory(server.id);
     } finally {
+      if (flushFrame !== null) {
+        cancelAnimationFrame(flushFrame);
+      }
       if (streamingServerIdRef.current === server.id) {
         streamingServerIdRef.current = null;
       }
@@ -1139,34 +1253,35 @@ export function ServersPage() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 lg:w-72 lg:border-r lg:border-b-0">
-            <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/60 px-4">
+            <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                   Servers
                 </span>
-                <Badge variant="secondary" className="tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="size-[22px] p-0 text-[11px] tabular-nums"
+                >
                   {servers.length}
                 </Badge>
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={openAddDialog}
-                title="Add server"
-                aria-label="Add server"
-                className="size-7 text-muted-foreground hover:text-foreground"
-              >
-                <Plus className="size-4" />
-              </Button>
+              <HoverTooltip label="Add server" side="bottom">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={openAddDialog}
+                  aria-label="Add server"
+                  className="size-7 text-muted-foreground hover:text-foreground"
+                >
+                  <Plus className="size-4" />
+                </Button>
+              </HoverTooltip>
             </div>
 
             <div className="flex gap-1 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto">
               {servers.map((server) => {
                 const isActive = activeServer?.id === server.id;
-                const serverRunStatus =
-                  runs[server.id]?.status ??
-                  historyByServer[server.id]?.[0]?.status;
                 const dropEdge =
                   serverDropHint?.id === server.id ? serverDropHint.edge : null;
                 return (
@@ -1204,7 +1319,6 @@ export function ServersPage() {
                     <span
                       tabIndex={0}
                       aria-label={`Reorder ${server.name}. Use the arrow keys to move it.`}
-                      title="Drag to reorder server"
                       onKeyDown={(event) =>
                         handleServerReorderKey(event, server.id)
                       }
@@ -1215,9 +1329,8 @@ export function ServersPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedId(server.id)}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2.5 pr-3 pl-1 text-left"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center py-2.5 pr-3 pl-1 text-left"
                     >
-                      <StatusDot status={serverRunStatus} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-sm font-medium text-foreground">
                           {server.name}
@@ -1235,7 +1348,7 @@ export function ServersPage() {
 
           {activeServer && (
             <div className="flex min-w-0 flex-1 flex-col bg-background">
-              <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-5">
+              <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background px-5">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
                   <h2 className="truncate text-sm font-semibold text-foreground">
@@ -1261,6 +1374,19 @@ export function ServersPage() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {commandsDirty && activeRun?.status !== "running" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={savingCommands}
+                      onClick={() =>
+                        void saveInlineCommands(activeServer, commandsDraft)
+                      }
+                    >
+                      {savingCommands ? "Saving..." : "Save"}
+                    </Button>
+                  )}
                   {activeRun?.status === "running" ? (
                     <Button
                       type="button"
@@ -1340,30 +1466,34 @@ export function ServersPage() {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-7 text-muted-foreground"
-                    onClick={() =>
-                      setCollapsedPane((prev) =>
-                        prev === "commands" ? null : "commands"
-                      )
-                    }
-                    title={
+                  <HoverTooltip
+                    label={
                       collapsedPane === "commands"
                         ? "Expand Commands"
                         : "Collapse Commands"
                     }
-                    aria-label={
-                      collapsedPane === "commands"
-                        ? "Expand Commands"
-                        : "Collapse Commands"
-                    }
-                    aria-expanded={collapsedPane !== "commands"}
+                    side="bottom"
                   >
-                    <PanelTop className="size-3.5" />
-                  </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 text-muted-foreground"
+                      onClick={() =>
+                        setCollapsedPane((prev) =>
+                          prev === "commands" ? null : "commands"
+                        )
+                      }
+                      aria-label={
+                        collapsedPane === "commands"
+                          ? "Expand Commands"
+                          : "Collapse Commands"
+                      }
+                      aria-expanded={collapsedPane !== "commands"}
+                    >
+                      <PanelTop className="size-3.5" />
+                    </Button>
+                  </HoverTooltip>
                 </div>
               </div>
 
@@ -1383,17 +1513,58 @@ export function ServersPage() {
                   )}
                 >
                   {collapsedPane !== "commands" && (
-                    <div className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[13px] leading-[22px] [font-variant-ligatures:none]">
-                      {activeServer.commands.split("\n").map((line, idx) => (
-                        <div key={idx} className="flex px-3">
-                          <span className="w-8 shrink-0 pr-3 text-right text-xs text-muted-foreground/60 select-none tabular-nums">
-                            {idx + 1}
-                          </span>
-                          <span className="whitespace-pre text-foreground">
-                            {line}
-                          </span>
+                    <div className="flex min-h-0 flex-1 overflow-hidden">
+                      <div
+                        ref={commandGutterRef}
+                        aria-hidden="true"
+                        className="flex shrink-0 overflow-hidden select-none py-2 font-mono"
+                      >
+                        <div className="w-11 shrink-0 pr-3 pl-3 text-right text-xs leading-[22px] whitespace-pre text-muted-foreground/60 tabular-nums">
+                          {commandLineNumbers}
                         </div>
-                      ))}
+                      </div>
+                      <Textarea
+                        value={commandsDraft}
+                        onChange={(event) => setCommandsDraft(event.target.value)}
+                        onScroll={(event: ReactUIEvent<HTMLTextAreaElement>) => {
+                          if (commandGutterRef.current) {
+                            commandGutterRef.current.scrollTop =
+                              event.currentTarget.scrollTop;
+                          }
+                        }}
+                        onBlur={() => {
+                          if (
+                            activeServer &&
+                            commandsDraft !== activeServer.commands &&
+                            commandsDraft.trim() &&
+                            !savingCommands
+                          ) {
+                            void saveInlineCommands(activeServer, commandsDraft, {
+                              silent: true,
+                            });
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            (event.ctrlKey || event.metaKey) &&
+                            event.key.toLowerCase() === "s"
+                          ) {
+                            event.preventDefault();
+                            if (activeServer && !savingCommands) {
+                              void saveInlineCommands(
+                                activeServer,
+                                commandsDraft
+                              );
+                            }
+                          }
+                        }}
+                        readOnly={activeRun?.status === "running"}
+                        wrap="off"
+                        spellCheck={false}
+                        aria-label={`${activeServer.name} commands`}
+                        placeholder="Enter SSH commands..."
+                        className="field-sizing-fixed min-h-0 flex-1 resize-none overflow-auto rounded-none border-0 bg-transparent py-2 pr-4 pl-0 font-mono text-[13px] leading-[22px] whitespace-pre text-foreground shadow-none [font-variant-ligatures:none] focus-visible:ring-0 md:text-[13px] dark:bg-transparent"
+                      />
                     </div>
                   )}
                 </div>
@@ -1415,7 +1586,6 @@ export function ServersPage() {
                       onPointerDown={handleDividerPointerDown}
                       onDoubleClick={() => setSplitPercent(50)}
                       onKeyDown={handleDividerKeyDown}
-                      title="Drag to resize (double-click to reset)"
                       className={cn(
                         "hidden h-1.5 shrink-0 cursor-row-resize border-y border-border/70 bg-muted/40 transition-colors hover:bg-muted/80 focus-visible:bg-primary/20 focus-visible:outline-none lg:block",
                         resizing && "bg-primary/20"
@@ -1566,13 +1736,11 @@ export function ServersPage() {
                                   }`}
                         </span>
                       )}
-                      {displayedRun?.output && collapsedPane !== "terminal" && (
+                      {formattedOutput && collapsedPane !== "terminal" && (
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard?.writeText(
-                              displayedRun.output
-                            );
+                            void navigator.clipboard?.writeText(formattedOutput);
                             toast.success("Copied terminal output");
                           }}
                           className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
@@ -1593,35 +1761,40 @@ export function ServersPage() {
                             Clear
                           </button>
                         )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-7 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 dark:hover:bg-white/10"
-                        onClick={() =>
-                          setCollapsedPane((prev) =>
-                            prev === "terminal" ? null : "terminal"
-                          )
-                        }
-                        title={
+                      <HoverTooltip
+                        label={
                           collapsedPane === "terminal"
                             ? "Expand Terminal Output"
                             : "Collapse Terminal Output"
                         }
-                        aria-label={
-                          collapsedPane === "terminal"
-                            ? "Expand Terminal Output"
-                            : "Collapse Terminal Output"
-                        }
-                        aria-expanded={collapsedPane !== "terminal"}
+                        side="top"
                       >
-                        <PanelBottom className="size-3.5" />
-                      </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 dark:hover:bg-white/10"
+                          onClick={() =>
+                            setCollapsedPane((prev) =>
+                              prev === "terminal" ? null : "terminal"
+                            )
+                          }
+                          aria-label={
+                            collapsedPane === "terminal"
+                              ? "Expand Terminal Output"
+                              : "Collapse Terminal Output"
+                          }
+                          aria-expanded={collapsedPane !== "terminal"}
+                        >
+                          <PanelBottom className="size-3.5" />
+                        </Button>
+                      </HoverTooltip>
                     </div>
                   </div>
                   {collapsedPane !== "terminal" && (
                     <pre
                       ref={outputRef}
+                      onScroll={handleOutputScroll}
                       className="min-h-0 flex-1 overflow-auto px-5 py-3 font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap [font-variant-ligatures:none]"
                     >
                       {loadingRunId !== null &&
@@ -1629,10 +1802,19 @@ export function ServersPage() {
                       !activeRun
                         ? "Loading output..."
                         : displayedRun
-                          ? displayedRun.output ||
-                            (displayedRun.status === "running"
+                          ? terminalSegments.length > 0
+                            ? terminalSegments.map((segment, index) =>
+                                segment.className ? (
+                                  <span key={index} className={segment.className}>
+                                    {segment.text}
+                                  </span>
+                                ) : (
+                                  segment.text
+                                )
+                              )
+                            : displayedRun.status === "running"
                               ? "Connecting..."
-                              : "No output.")
+                              : "No output."
                           : "Click Run to execute these commands and stream output here."}
                     </pre>
                   )}
@@ -1674,7 +1856,17 @@ export function ServersPage() {
               onClick={() => {
                 const target = runTarget;
                 setRunTarget(null);
-                if (target) void handleRun(target);
+                if (!target) return;
+                void (async () => {
+                  const ready =
+                    target.id === activeServer?.id &&
+                    commandsDraft !== target.commands
+                      ? await saveInlineCommands(target, commandsDraft, {
+                          silent: true,
+                        })
+                      : target;
+                  if (ready) void handleRun(ready);
+                })();
               }}
             >
               Run commands

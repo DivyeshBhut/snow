@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { HoverTooltip } from "@/components/ui/tooltip";
 import { groupByCategory, moveCategory } from "@/lib/groupByCategory";
 import {
   createLink,
@@ -890,7 +891,10 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                   <Globe className="size-4 shrink-0" />
                   <span>All links</span>
                 </span>
-                <Badge variant="secondary" className="tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="size-[22px] p-0 text-[11px] tabular-nums"
+                >
                   {links.length}
                 </Badge>
               </button>
@@ -910,7 +914,10 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                     <Star className="size-4 shrink-0 fill-amber-400 text-amber-500" />
                     <span>Pinned</span>
                   </span>
-                  <Badge variant="secondary" className="tabular-nums">
+                  <Badge
+                    variant="secondary"
+                    className="size-[22px] p-0 text-[11px] tabular-nums"
+                  >
                     {pinnedCount}
                   </Badge>
                 </button>
@@ -960,7 +967,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                     <span
                       tabIndex={0}
                       aria-label={`Reorder ${group.category} folder. Use the arrow keys to move it.`}
-                      title="Drag to reorder folder"
                       onKeyDown={(event) =>
                         handleFolderReorderKey(event, group.category)
                       }
@@ -980,15 +986,16 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                       )}
                       <span className="truncate">{group.category}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setRenameTarget(group.category)}
-                      aria-label={`Rename ${group.category} folder`}
-                      title={`Rename ${group.category}`}
-                      className="mr-0.5 hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground group-hover:flex focus-visible:flex hover:bg-muted hover:text-foreground"
-                    >
-                      <Pencil className="size-3" />
-                    </button>
+                    <HoverTooltip label={`Rename ${group.category}`} side="top">
+                      <button
+                        type="button"
+                        onClick={() => setRenameTarget(group.category)}
+                        aria-label={`Rename ${group.category} folder`}
+                        className="mr-0.5 hidden size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground group-hover:flex focus-visible:flex hover:bg-muted hover:text-foreground"
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                    </HoverTooltip>
                     <span className="pr-2.5 text-xs text-muted-foreground tabular-nums">
                       {group.items.length}
                     </span>
@@ -1008,9 +1015,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                       ? "Pinned"
                       : activeFolder}
                 </h2>
-                <Badge variant="outline" className="tabular-nums">
-                  {folderItems.length}
-                </Badge>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1090,7 +1094,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                       <span
                         tabIndex={0}
                         aria-label={`Reorder ${link.title}. Use the arrow keys to move it.`}
-                        title="Drag to reorder or drop onto a folder"
                         onKeyDown={(event) => handleReorderKey(event, link)}
                         className="flex shrink-0 cursor-grab items-center rounded-sm text-muted-foreground/45 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
                       >
@@ -1103,7 +1106,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                         href={link.url}
                         target="_blank"
                         rel="noreferrer"
-                        title={link.url}
                         className="min-w-0 flex-1 focus-visible:outline-none"
                       >
                         <div className="flex items-center gap-2">
@@ -1127,32 +1129,36 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                       </a>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => void handleTogglePin(link)}
-                          title={link.pinned ? "Unpin link" : "Pin link"}
-                          aria-label={
-                            link.pinned
-                              ? `Unpin ${link.title}`
-                              : `Pin ${link.title}`
-                          }
-                          aria-pressed={link.pinned}
-                          className={cn(
-                            "transition-opacity",
-                            link.pinned
-                              ? "text-amber-500 opacity-100 hover:text-amber-600"
-                              : "text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-amber-500 focus-visible:opacity-100"
-                          )}
+                        <HoverTooltip
+                          label={link.pinned ? "Unpin link" : "Pin link"}
+                          side="top"
                         >
-                          <Star
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => void handleTogglePin(link)}
+                            aria-label={
+                              link.pinned
+                                ? `Unpin ${link.title}`
+                                : `Pin ${link.title}`
+                            }
+                            aria-pressed={link.pinned}
                             className={cn(
-                              "size-3.5",
-                              link.pinned && "fill-amber-400"
+                              "transition-opacity",
+                              link.pinned
+                                ? "text-amber-500 opacity-100 hover:text-amber-600"
+                                : "text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-amber-500 focus-visible:opacity-100"
                             )}
-                          />
-                        </Button>
+                          >
+                            <Star
+                              className={cn(
+                                "size-3.5",
+                                link.pinned && "fill-amber-400"
+                              )}
+                            />
+                          </Button>
+                        </HoverTooltip>
                         <Button
                           type="button"
                           variant="outline"

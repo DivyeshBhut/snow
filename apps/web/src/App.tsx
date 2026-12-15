@@ -135,7 +135,12 @@ export function App() {
       <SidebarProvider>
         <AppSidebar activeMenu={activeMenu} onSelectMenu={setActiveMenu} />
         <SidebarInset className="h-svh overflow-hidden bg-background md:peer-data-[variant=inset]:m-0 md:peer-data-[variant=inset]:mt-2 md:peer-data-[variant=inset]:h-[calc(100svh-0.5rem)] md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:rounded-tl-[20px] md:peer-data-[variant=inset]:border-t md:peer-data-[variant=inset]:border-l md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-none md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-0">
-          <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/70 bg-background px-6">
+          <header
+            className={cn(
+              "flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/70 bg-background px-6",
+              activeMenu === "servers" && "md:hidden"
+            )}
+          >
             <div className="flex h-full min-w-0 flex-1 items-center gap-2">
               <SidebarTrigger className="-ml-2 md:hidden" />
               <Separator orientation="vertical" className="mr-2 h-4 md:hidden" />
@@ -159,7 +164,7 @@ export function App() {
 
           <main
             className={cn(
-              "flex-1",
+              "min-h-0 flex-1",
               activeMenu === "json-diff" ||
                 activeMenu === "links" ||
                 activeMenu === "servers"
@@ -187,7 +192,7 @@ export function App() {
           </main>
         </SidebarInset>
       </SidebarProvider>
-      <Toaster theme={theme} richColors position="bottom-right" />
+      <Toaster theme={theme} position="top-center" />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

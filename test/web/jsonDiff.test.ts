@@ -152,3 +152,18 @@ test("json line view reports no changes for reordered keys", () => {
     true
   );
 });
+
+test("diffJsonLines handles 4000+ line JSONs with scattered edits", () => {
+  const left = Array.from({ length: 1000 }, (_, i) => ({
+    id: i,
+    value: `item-${i}`,
+  }));
+  const right = left.map((entry, i) =>
+    i % 100 === 0 ? { ...entry, value: `updated-${i}` } : entry
+  );
+  const rows = diffJsonLines(left, right);
+  assert.ok(rows);
+  assert.ok(rows.length >= 4000);
+  const changed = rows.filter((row) => row.kind === "changed");
+  assert.equal(changed.length, 10);
+});

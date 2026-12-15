@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -31,6 +33,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { HoverTooltip } from "@/components/ui/tooltip";
 import {
   diffJson,
   diffJsonLines,
@@ -100,9 +103,23 @@ function countKinds(entries: JsonDiffEntry[]): Record<JsonDiffKind, number> {
   return counts;
 }
 
+const DIFF_ROW_HEIGHT = 22;
+const DIFF_OVERSCAN = 28;
+const DIFF_SCROLL_BUCKET = DIFF_ROW_HEIGHT * 8;
+
+function countLines(text: string): number {
+  let count = 1;
+  let index = -1;
+  while ((index = text.indexOf("\n", index + 1)) !== -1) {
+    count += 1;
+  }
+  return count;
+}
+
 interface DiffView {
   side: DiffSide;
   rows: SideBySideRow[] | null;
+  maxCols: number;
   counts: Record<JsonDiffKind, number>;
   activeHunkRange: [number, number] | null;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -134,13 +151,93 @@ function JsonInputPanel({
   const CollapseIcon = side === "left" ? PanelLeft : PanelRight;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const pendingScrollRef = useRef<{
+    top: number;
+    left: number;
+    toTop: boolean;
+    toLeft: boolean;
+  } | null>(null);
 
+  const lineCount = countLines(value);
   const lineNumbers = useMemo(() => {
-    const count = Math.max(1, value.split("\n").length);
     const lines: string[] = [];
-    for (let i = 1; i <= count; i += 1) lines.push(String(i));
+    for (let i = 1; i <= lineCount; i += 1) lines.push(String(i));
     return lines.join("\n");
+  }, [lineCount]);
+
+  const [diffViewport, setDiffViewport] = useState({ top: 0, height: 800 });
+
+  useLayoutEffect(() => {
+    const container = diff?.scrollRef.current;
+    if (!container || !diff?.rows) return;
+    const syncViewport = () => {
+      setDiffViewport({
+        top: container.scrollTop,
+        height: container.clientHeight || 800,
+      });
+    };
+    syncViewport();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncViewport);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [diff?.scrollRef, diff?.rows]);
+
+  function handleDiffScroll(event: UIEvent<HTMLDivElement>) {
+    diff?.onScroll(event);
+    const { scrollTop, clientHeight } = event.currentTarget;
+    setDiffViewport((prev) => {
+      const prevBucket = Math.floor(prev.top / DIFF_SCROLL_BUCKET);
+      const nextBucket = Math.floor(scrollTop / DIFF_SCROLL_BUCKET);
+      if (prevBucket === nextBucket && prev.height === clientHeight) {
+        return prev;
+      }
+      return { top: scrollTop, height: clientHeight || prev.height };
+    });
+  }
+
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    const el = textareaRef.current;
+    if (!pending || !el) return;
+    pendingScrollRef.current = null;
+
+    const apply = () => {
+      if (pending.toTop) {
+        el.setSelectionRange(0, 0);
+        el.scrollTop = pending.top;
+      }
+      if (pending.toLeft) {
+        el.scrollLeft = pending.left;
+      }
+      if (gutterRef.current) {
+        gutterRef.current.scrollTop = el.scrollTop;
+      }
+    };
+
+    apply();
+    requestAnimationFrame(apply);
   }, [value]);
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const el = event.currentTarget;
+    const pasted = event.clipboardData?.getData("text") ?? "";
+    if (!pasted) return;
+    const replacingAll =
+      el.selectionStart === 0 && el.selectionEnd === el.value.length;
+    const keepLeft =
+      replacingAll ||
+      el.scrollLeft === 0 ||
+      pasted.length > 80 ||
+      pasted.includes("\n");
+    pendingScrollRef.current = {
+      top: replacingAll ? 0 : el.scrollTop,
+      left: keepLeft ? 0 : el.scrollLeft,
+      toTop: replacingAll,
+      toLeft: keepLeft,
+    };
+  }
 
   function handleEditorScroll(event: UIEvent<HTMLTextAreaElement>) {
     if (gutterRef.current) {
@@ -200,17 +297,18 @@ function JsonInputPanel({
             </span>
             <h2 className="text-sm font-medium text-foreground">{label}</h2>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onToggleCollapse}
-            title={`Expand ${label}`}
-            aria-label={`Expand ${label}`}
-            aria-expanded={false}
-          >
-            <CollapseIcon className="size-3.5" />
-          </Button>
+          <HoverTooltip label={`Expand ${label}`} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onToggleCollapse}
+              aria-label={`Expand ${label}`}
+              aria-expanded={false}
+            >
+              <CollapseIcon className="size-3.5" />
+            </Button>
+          </HoverTooltip>
         </div>
         <div className="hidden flex-1 items-start justify-center py-4 lg:flex">
           <span
@@ -245,16 +343,17 @@ function JsonInputPanel({
             <>
               <DiffSummary side={diff.side} counts={diff.counts} />
               {diff.rows && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={handleCopyPanel}
-                  title={`Copy ${label} JSON`}
-                  aria-label={`Copy ${label} JSON`}
-                >
-                  <Copy className="size-3.5" />
-                </Button>
+                <HoverTooltip label={`Copy ${label} JSON`} side="bottom">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleCopyPanel}
+                    aria-label={`Copy ${label} JSON`}
+                  >
+                    <Copy className="size-3.5" />
+                  </Button>
+                </HoverTooltip>
               )}
             </>
           ) : (
@@ -267,71 +366,76 @@ function JsonInputPanel({
                 className="sr-only"
                 onChange={handleFile}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => fileInputRef.current?.click()}
-                title={`Upload ${label} JSON file`}
-                aria-label={`Upload ${label} JSON file`}
-              >
-                <Upload className="size-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={handleFormat}
-                title={`Format ${label} JSON`}
-                aria-label={`Format ${label} JSON`}
-              >
-                <Braces className="size-3.5" />
-              </Button>
-              {value && (
+              <HoverTooltip label={`Upload ${label} JSON file`} side="bottom">
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  onClick={handleCopyPanel}
-                  title={`Copy ${label}`}
-                  aria-label={`Copy ${label}`}
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label={`Upload ${label} JSON file`}
                 >
-                  <Copy className="size-3.5" />
+                  <Upload className="size-3.5" />
                 </Button>
+              </HoverTooltip>
+              <HoverTooltip label={`Format ${label} JSON`} side="bottom">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={handleFormat}
+                  aria-label={`Format ${label} JSON`}
+                >
+                  <Braces className="size-3.5" />
+                </Button>
+              </HoverTooltip>
+              {value && (
+                <HoverTooltip label={`Copy ${label}`} side="bottom">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleCopyPanel}
+                    aria-label={`Copy ${label}`}
+                  >
+                    <Copy className="size-3.5" />
+                  </Button>
+                </HoverTooltip>
               )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onChange("")}
-                title={`Clear ${label}`}
-                aria-label={`Clear ${label}`}
-              >
-                <X className="size-3.5" />
-              </Button>
+              <HoverTooltip label={`Clear ${label}`} side="bottom">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => onChange("")}
+                  aria-label={`Clear ${label}`}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </HoverTooltip>
             </div>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onToggleCollapse}
-            title={`Collapse ${label}`}
-            aria-label={`Collapse ${label}`}
-            aria-expanded={true}
-          >
-            <CollapseIcon className="size-3.5" />
-          </Button>
+          <HoverTooltip label={`Collapse ${label}`} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onToggleCollapse}
+              aria-label={`Collapse ${label}`}
+              aria-expanded={true}
+            >
+              <CollapseIcon className="size-3.5" />
+            </Button>
+          </HoverTooltip>
         </div>
       </div>
 
       {diff ? (
         <div
           ref={diff.scrollRef}
-          onScroll={diff.onScroll}
+          onScroll={handleDiffScroll}
           tabIndex={0}
           aria-label={`${label} differences`}
-          className="min-h-0 flex-1 overflow-auto font-mono text-[13px] [font-variant-ligatures:none]"
+          className="json-diff-scrollbar min-h-0 flex-1 overflow-auto font-mono text-[13px] [font-variant-ligatures:none]"
         >
           {diff.rows === null ? (
             <p className="px-5 py-12 text-center text-sm text-muted-foreground">
@@ -339,20 +443,47 @@ function JsonInputPanel({
               {MAX_LINE_DIFF_LINES.toLocaleString()} lines max).
             </p>
           ) : (
-            <div className="min-w-max py-1">
-              {diff.rows.map((row, index) => (
-                <DiffLine
-                  key={index}
-                  row={row}
-                  side={diff.side}
-                  isFocused={
-                    diff.activeHunkRange !== null &&
-                    index >= diff.activeHunkRange[0] &&
-                    index <= diff.activeHunkRange[1]
-                  }
-                />
-              ))}
-            </div>
+            (() => {
+              const total = diff.rows.length;
+              const startIndex = Math.max(
+                0,
+                Math.floor(diffViewport.top / DIFF_ROW_HEIGHT) - DIFF_OVERSCAN
+              );
+              const endIndex = Math.min(
+                total,
+                Math.ceil(
+                  (diffViewport.top + diffViewport.height) / DIFF_ROW_HEIGHT
+                ) + DIFF_OVERSCAN
+              );
+              return (
+                <div
+                  style={{
+                    height: total * DIFF_ROW_HEIGHT + 8,
+                    paddingTop: 4 + startIndex * DIFF_ROW_HEIGHT,
+                    minWidth:
+                      diff.maxCols > 0
+                        ? `calc(${diff.maxCols}ch + 5rem)`
+                        : undefined,
+                  }}
+                >
+                  {diff.rows.slice(startIndex, endIndex).map((row, offset) => {
+                    const index = startIndex + offset;
+                    return (
+                      <DiffLine
+                        key={index}
+                        row={row}
+                        side={diff.side}
+                        isFocused={
+                          diff.activeHunkRange !== null &&
+                          index >= diff.activeHunkRange[0] &&
+                          index <= diff.activeHunkRange[1]
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              );
+            })()
           )}
         </div>
       ) : (
@@ -360,23 +491,30 @@ function JsonInputPanel({
           <div
             ref={gutterRef}
             aria-hidden="true"
-            className="flex shrink-0 overflow-hidden select-none py-1 font-mono"
+            className="flex shrink-0 overflow-hidden select-none pt-1 pb-4 font-mono"
           >
-            <div className="w-10 shrink-0 pr-2 text-right text-xs leading-[22px] whitespace-pre text-muted-foreground/70 tabular-nums">
+            <div
+              className={cn(
+                "shrink-0 pr-2 text-right text-xs leading-[22px] whitespace-pre text-muted-foreground/70 tabular-nums",
+                lineCount >= 10_000 ? "w-12" : "w-10"
+              )}
+            >
               {lineNumbers}
             </div>
             <div className="w-4 shrink-0" />
           </div>
           <Textarea
+            ref={textareaRef}
             id={id}
             value={value}
             onChange={(event) => onChange(event.target.value)}
+            onPaste={handlePaste}
             onScroll={handleEditorScroll}
             wrap="off"
             placeholder="Paste JSON here, or enter a URL to a JSON document"
             spellCheck={false}
             aria-label={`${label} JSON`}
-            className="field-sizing-fixed min-h-0 flex-1 resize-none overflow-auto rounded-none border-0 bg-transparent py-1 pr-5 pl-0 font-mono text-[13px] leading-[22px] whitespace-pre shadow-none [font-variant-ligatures:none] focus-visible:ring-0 md:text-[13px] dark:bg-transparent"
+            className="json-diff-scrollbar field-sizing-fixed min-h-0 flex-1 resize-none overflow-auto rounded-none border-0 bg-transparent py-1 pr-5 pl-0 font-mono text-[13px] leading-[22px] whitespace-pre shadow-none [font-variant-ligatures:none] focus-visible:ring-0 md:text-[13px] dark:bg-transparent"
           />
         </div>
       )}
@@ -667,6 +805,21 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
     }
   }
 
+  const { leftMaxCols, rightMaxCols } = useMemo(() => {
+    if (!result?.rows) return { leftMaxCols: 0, rightMaxCols: 0 };
+    let leftMax = 0;
+    let rightMax = 0;
+    for (const row of result.rows) {
+      if (row.left && row.left.text.length > leftMax) {
+        leftMax = row.left.text.length;
+      }
+      if (row.right && row.right.text.length > rightMax) {
+        rightMax = row.right.text.length;
+      }
+    }
+    return { leftMaxCols: leftMax, rightMaxCols: rightMax };
+  }, [result]);
+
   const diffHunkRanges = useMemo<[number, number][]>(() => {
     if (!result?.rows) return [];
     const ranges: [number, number][] = [];
@@ -796,7 +949,6 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
           size="sm"
           className="gap-1.5 text-muted-foreground hover:text-foreground"
           onClick={handleClearAll}
-          title="Clear both Original and Modified"
         >
           <Eraser className="size-3.5" />
           Clear
@@ -810,7 +962,6 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
           className="gap-1.5 text-muted-foreground hover:text-foreground"
           onClick={handleSwapSides}
           disabled={comparing}
-          title="Swap Original and Modified"
         >
           <ArrowLeftRight className="size-3.5" />
           Swap
@@ -829,24 +980,26 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
             <span className="opacity-50">/</span>
             <span>{diffHunkRanges.length}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => jumpToHunk(-1)}
-            title="Previous change (P / Shift+F7)"
-            aria-label="Previous change"
-            className="flex h-full w-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
-          >
-            <ChevronUp className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToHunk(1)}
-            title="Next change (N / F7)"
-            aria-label="Next change"
-            className="flex h-full w-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
-          >
-            <ChevronDown className="size-3.5" />
-          </button>
+          <HoverTooltip label="Previous change (P / Shift+F7)" side="bottom">
+            <button
+              type="button"
+              onClick={() => jumpToHunk(-1)}
+              aria-label="Previous change"
+              className="flex h-full w-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
+            >
+              <ChevronUp className="size-3.5" />
+            </button>
+          </HoverTooltip>
+          <HoverTooltip label="Next change (N / F7)" side="bottom">
+            <button
+              type="button"
+              onClick={() => jumpToHunk(1)}
+              aria-label="Next change"
+              className="flex h-full w-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:outline-none"
+            >
+              <ChevronDown className="size-3.5" />
+            </button>
+          </HoverTooltip>
         </div>
       )}
       {result && (
@@ -866,7 +1019,6 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
         size="sm"
         onClick={() => void handleCompare()}
         disabled={comparing}
-        title="Compare (Ctrl+Enter)"
         className="gap-1.5"
       >
         {comparing ? (
@@ -892,7 +1044,7 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
       <div
         ref={splitContainerRef}
         style={{ "--split": `${splitPercent}%` } as CSSProperties}
-        className="flex min-h-0 flex-1 flex-col lg:flex-row"
+        className="flex min-h-0 flex-1 flex-col bg-background lg:flex-row lg:pb-2"
       >
         <JsonInputPanel
           side="left"
@@ -913,6 +1065,7 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
               ? {
                   side: "left",
                   rows: result.rows,
+                  maxCols: leftMaxCols,
                   counts: result.counts,
                   activeHunkRange,
                   scrollRef: leftScrollRef,
@@ -938,7 +1091,6 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
               onPointerDown={handleDividerPointerDown}
               onDoubleClick={() => setSplitPercent(50)}
               onKeyDown={handleDividerKeyDown}
-              title="Drag to resize (double-click to reset)"
               className={cn(
                 "hidden w-1.5 shrink-0 cursor-col-resize border-x border-border/70 bg-muted/40 transition-colors hover:bg-muted/80 focus-visible:bg-primary/20 focus-visible:outline-none lg:block",
                 resizing && "bg-primary/20"
@@ -961,6 +1113,7 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
               ? {
                   side: "right",
                   rows: result.rows,
+                  maxCols: rightMaxCols,
                   counts: result.counts,
                   activeHunkRange,
                   scrollRef: rightScrollRef,

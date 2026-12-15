@@ -111,9 +111,8 @@ export interface LineDiffRow {
   right: number | null;
 }
 
-// shortcut: side-by-side view is capped to keep the LCS table small. Upgrade to a
-// streaming/Myers diff if huge documents need full highlighting.
-export const MAX_LINE_DIFF_LINES = 2500;
+export const MAX_LINE_DIFF_LINES = 25_000;
+const MAX_LCS_CELLS = 6_250_000;
 
 // A comma moves to the previous line when an item is inserted or removed.
 // Ignore it so unchanged values still match.
@@ -121,30 +120,55 @@ function lineKey(line: string): string {
   return line.replace(/,\s*$/, "");
 }
 
-export function diffLines(
-  left: string[],
-  right: string[]
-): LineDiffRow[] | null {
-  if (left.length > MAX_LINE_DIFF_LINES || right.length > MAX_LINE_DIFF_LINES) {
-    return null;
+function pushPairedRange(
+  rows: LineDiffRow[],
+  leftStart: number,
+  leftEnd: number,
+  rightStart: number,
+  rightEnd: number
+) {
+  const leftLen = leftEnd - leftStart;
+  const rightLen = rightEnd - rightStart;
+  const count = Math.max(leftLen, rightLen);
+  for (let k = 0; k < count; k += 1) {
+    const l = k < leftLen ? leftStart + k : null;
+    const r = k < rightLen ? rightStart + k : null;
+    if (l !== null && r !== null) {
+      rows.push({ kind: "changed", left: l, right: r });
+    } else if (l !== null) {
+      rows.push({ kind: "removed", left: l, right: null });
+    } else if (r !== null) {
+      rows.push({ kind: "added", left: null, right: r });
+    }
   }
+}
 
-  const width = right.length + 1;
-  const table = new Uint32Array((left.length + 1) * width);
+function diffLcsRange(
+  leftKeys: string[],
+  rightKeys: string[],
+  leftStart: number,
+  leftEnd: number,
+  rightStart: number,
+  rightEnd: number,
+  rows: LineDiffRow[]
+) {
+  const m = leftEnd - leftStart;
+  const n = rightEnd - rightStart;
+  const width = n + 1;
+  const table = new Uint32Array((m + 1) * width);
 
-  for (let i = left.length - 1; i >= 0; i -= 1) {
-    for (let j = right.length - 1; j >= 0; j -= 1) {
-      table[i * width + j] =
-        lineKey(left[i] ?? "") === lineKey(right[j] ?? "")
-          ? table[(i + 1) * width + j + 1]! + 1
-          : Math.max(
-              table[(i + 1) * width + j]!,
-              table[i * width + j + 1]!
-            );
+  for (let i = m - 1; i >= 0; i -= 1) {
+    const lKey = leftKeys[leftStart + i];
+    const rowOffset = i * width;
+    const nextRowOffset = (i + 1) * width;
+    for (let j = n - 1; j >= 0; j -= 1) {
+      table[rowOffset + j] =
+        lKey === rightKeys[rightStart + j]
+          ? table[nextRowOffset + j + 1]! + 1
+          : Math.max(table[nextRowOffset + j]!, table[rowOffset + j + 1]!);
     }
   }
 
-  const rows: LineDiffRow[] = [];
   let removedRun: number[] = [];
   let addedRun: number[] = [];
 
@@ -167,30 +191,167 @@ export function diffLines(
 
   let i = 0;
   let j = 0;
-  while (i < left.length || j < right.length) {
-    if (
-      i < left.length &&
-      j < right.length &&
-      lineKey(left[i] ?? "") === lineKey(right[j] ?? "")
-    ) {
+  while (i < m || j < n) {
+    if (i < m && j < n && leftKeys[leftStart + i] === rightKeys[rightStart + j]) {
       flushRuns();
-      rows.push({ kind: "equal", left: i, right: j });
+      rows.push({ kind: "equal", left: leftStart + i, right: rightStart + j });
       i += 1;
       j += 1;
     } else if (
-      j >= right.length ||
-      (i < left.length &&
-        table[(i + 1) * width + j]! >= table[i * width + j + 1]!)
+      j >= n ||
+      (i < m && table[(i + 1) * width + j]! >= table[i * width + j + 1]!)
     ) {
-      removedRun.push(i);
+      removedRun.push(leftStart + i);
       i += 1;
     } else {
-      addedRun.push(j);
+      addedRun.push(rightStart + j);
       j += 1;
     }
   }
   flushRuns();
+}
 
+function findUniqueAnchors(
+  leftKeys: string[],
+  rightKeys: string[],
+  leftStart: number,
+  leftEnd: number,
+  rightStart: number,
+  rightEnd: number
+): Array<[number, number]> {
+  const leftCounts = new Map<string, number>();
+  const leftPos = new Map<string, number>();
+  for (let i = leftStart; i < leftEnd; i += 1) {
+    const key = leftKeys[i]!;
+    leftCounts.set(key, (leftCounts.get(key) ?? 0) + 1);
+    leftPos.set(key, i);
+  }
+
+  const rightCounts = new Map<string, number>();
+  const rightPos = new Map<string, number>();
+  for (let j = rightStart; j < rightEnd; j += 1) {
+    const key = rightKeys[j]!;
+    rightCounts.set(key, (rightCounts.get(key) ?? 0) + 1);
+    rightPos.set(key, j);
+  }
+
+  const pairs: Array<[number, number]> = [];
+  for (let i = leftStart; i < leftEnd; i += 1) {
+    const key = leftKeys[i]!;
+    if (leftCounts.get(key) === 1 && rightCounts.get(key) === 1) {
+      pairs.push([leftPos.get(key)!, rightPos.get(key)!]);
+    }
+  }
+  if (pairs.length <= 1) return pairs;
+
+  // Longest increasing subsequence on right indices keeps anchor ordering valid.
+  const tails: number[] = [];
+  const prev = new Int32Array(pairs.length).fill(-1);
+  for (let i = 0; i < pairs.length; i += 1) {
+    const r = pairs[i]![1];
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]!]![1] < r) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) prev[i] = tails[lo - 1]!;
+    tails[lo] = i;
+  }
+
+  const lis: Array<[number, number]> = [];
+  let idx = tails[tails.length - 1] ?? -1;
+  while (idx !== -1) {
+    lis.push(pairs[idx]!);
+    idx = prev[idx]!;
+  }
+  lis.reverse();
+  return lis;
+}
+
+function diffRange(
+  leftKeys: string[],
+  rightKeys: string[],
+  leftStart: number,
+  leftEnd: number,
+  rightStart: number,
+  rightEnd: number,
+  rows: LineDiffRow[]
+) {
+  let lStart = leftStart;
+  let rStart = rightStart;
+  let lEnd = leftEnd;
+  let rEnd = rightEnd;
+
+  while (lStart < lEnd && rStart < rEnd && leftKeys[lStart] === rightKeys[rStart]) {
+    rows.push({ kind: "equal", left: lStart, right: rStart });
+    lStart += 1;
+    rStart += 1;
+  }
+
+  const suffix: LineDiffRow[] = [];
+  while (
+    lEnd > lStart &&
+    rEnd > rStart &&
+    leftKeys[lEnd - 1] === rightKeys[rEnd - 1]
+  ) {
+    lEnd -= 1;
+    rEnd -= 1;
+    suffix.push({ kind: "equal", left: lEnd, right: rEnd });
+  }
+
+  const midLeft = lEnd - lStart;
+  const midRight = rEnd - rStart;
+  if (midLeft === 0 || midRight === 0) {
+    pushPairedRange(rows, lStart, lEnd, rStart, rEnd);
+  } else if (midLeft * midRight <= MAX_LCS_CELLS) {
+    diffLcsRange(leftKeys, rightKeys, lStart, lEnd, rStart, rEnd, rows);
+  } else {
+    const anchors = findUniqueAnchors(
+      leftKeys,
+      rightKeys,
+      lStart,
+      lEnd,
+      rStart,
+      rEnd
+    );
+    if (anchors.length === 0) {
+      pushPairedRange(rows, lStart, lEnd, rStart, rEnd);
+    } else {
+      let curL = lStart;
+      let curR = rStart;
+      for (const [anchorL, anchorR] of anchors) {
+        if (curL < anchorL || curR < anchorR) {
+          diffRange(leftKeys, rightKeys, curL, anchorL, curR, anchorR, rows);
+        }
+        rows.push({ kind: "equal", left: anchorL, right: anchorR });
+        curL = anchorL + 1;
+        curR = anchorR + 1;
+      }
+      if (curL < lEnd || curR < rEnd) {
+        diffRange(leftKeys, rightKeys, curL, lEnd, curR, rEnd, rows);
+      }
+    }
+  }
+
+  for (let k = suffix.length - 1; k >= 0; k -= 1) {
+    rows.push(suffix[k]!);
+  }
+}
+
+export function diffLines(
+  left: string[],
+  right: string[]
+): LineDiffRow[] | null {
+  if (left.length > MAX_LINE_DIFF_LINES || right.length > MAX_LINE_DIFF_LINES) {
+    return null;
+  }
+
+  const leftKeys = left.map(lineKey);
+  const rightKeys = right.map(lineKey);
+  const rows: LineDiffRow[] = [];
+  diffRange(leftKeys, rightKeys, 0, left.length, 0, right.length, rows);
   return rows;
 }
 

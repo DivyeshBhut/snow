@@ -552,7 +552,7 @@ router.post("/:id/run", async (req, res) => {
 
   const timeoutMs =
     Number(process.env.SSH_RUN_TIMEOUT_MS) || 30 * 60 * 1000;
-  const scriptBody = `set -e\n${server.commands.trim()}\n`;
+  const scriptBody = `set -e\n${server.commands.replace(/\r\n?/g, "\n").trim()}\n`;
 
   const handle = executeSshScript({
     host: server.host,
