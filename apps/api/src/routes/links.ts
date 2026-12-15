@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool, type LinkRow } from "../db.js";
+import { parseLinkId } from "../ids.js";
+import { logError } from "../logger.js";
 
 const router = Router();
 
@@ -52,11 +54,6 @@ function formatLink(row: LinkRow) {
   };
 }
 
-function parseId(value: string | undefined): number | null {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
 router.get("/", async (_req, res) => {
   try {
     const result = await pool.query<LinkRow>(
@@ -64,7 +61,7 @@ router.get("/", async (_req, res) => {
     );
     res.json(result.rows.map(formatLink));
   } catch (err) {
-    console.error("links_list_failed", err);
+    logError("links_list_failed", err);
     res.status(500).json({ error: "Failed to fetch links" });
   }
 });
@@ -76,7 +73,7 @@ router.get("/categories", async (_req, res) => {
     );
     res.json(result.rows.map((row) => row.name));
   } catch (err) {
-    console.error("link_categories_list_failed", err);
+    logError("link_categories_list_failed", err);
     res.status(500).json({ error: "Failed to fetch link categories" });
   }
 });
@@ -105,7 +102,7 @@ router.post("/", async (req, res) => {
     }
     res.status(201).json(formatLink(row));
   } catch (err) {
-    console.error("link_create_failed", err);
+    logError("link_create_failed", err, { category });
     res.status(500).json({ error: "Failed to save link" });
   }
 });
@@ -137,7 +134,7 @@ router.patch("/reorder", async (req, res) => {
     );
     res.status(204).send();
   } catch (err) {
-    console.error("links_reorder_failed", err);
+    logError("links_reorder_failed", err, { count: ids.length });
     res.status(500).json({ error: "Failed to save link order" });
   }
 });
@@ -167,7 +164,7 @@ router.patch("/categories/reorder", async (req, res) => {
     res.status(204).send();
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    console.error("link_categories_reorder_failed", err);
+    logError("link_categories_reorder_failed", err, { count: names.length });
     res.status(500).json({ error: "Failed to save folder order" });
   } finally {
     client.release();
@@ -198,13 +195,13 @@ router.patch("/categories", async (req, res) => {
     await pool.query("DELETE FROM link_categories WHERE name = $1", [from]);
     res.status(204).send();
   } catch (err) {
-    console.error("link_category_rename_failed", err);
+    logError("link_category_rename_failed", err, { from, to });
     res.status(500).json({ error: "Failed to rename category" });
   }
 });
 
 router.put("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
     return;
@@ -234,13 +231,13 @@ router.put("/:id", async (req, res) => {
     }
     res.json(formatLink(row));
   } catch (err) {
-    console.error("link_update_failed", err);
+    logError("link_update_failed", err, { linkId: id });
     res.status(500).json({ error: "Failed to update link" });
   }
 });
 
 router.patch("/:id/pin", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
     return;
@@ -264,13 +261,13 @@ router.patch("/:id/pin", async (req, res) => {
     }
     res.json(formatLink(row));
   } catch (err) {
-    console.error("link_pin_failed", err);
+    logError("link_pin_failed", err, { linkId: id });
     res.status(500).json({ error: "Failed to update pin state" });
   }
 });
 
 router.delete("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
     return;
@@ -284,7 +281,7 @@ router.delete("/:id", async (req, res) => {
     }
     res.status(204).send();
   } catch (err) {
-    console.error("link_delete_failed", err);
+    logError("link_delete_failed", err, { linkId: id });
     res.status(500).json({ error: "Failed to delete link" });
   }
 });

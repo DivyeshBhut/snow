@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { requestJson, requestVoid } from "@/lib/http";
+import { linkIdSchema, type LinkId } from "@/lib/ids";
 
 export const linkSchema = z.object({
-  id: z.number(),
+  id: linkIdSchema,
   title: z.string(),
   url: z.string(),
   category: z.string(),
@@ -15,110 +16,115 @@ export type Link = z.infer<typeof linkSchema>;
 const linkListSchema = z.array(linkSchema);
 const categoryListSchema = z.array(z.string());
 
-export interface LinkInput {
-  title: string;
-  url: string;
-  category: string;
-  pinned?: boolean;
-}
+export const linkInputSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  category: z.string(),
+  pinned: z.boolean().optional(),
+});
+
+export type LinkInput = z.infer<typeof linkInputSchema>;
 
 export function listLinks(): Promise<Link[]> {
-  return requestJson("/api/links", linkListSchema, undefined, "Failed to load links");
+  return requestJson({
+    url: "/api/links",
+    schema: linkListSchema,
+    fallbackError: "Failed to load links",
+  });
 }
 
 export function createLink(input: LinkInput): Promise<Link> {
-  return requestJson(
-    "/api/links",
-    linkSchema,
-    {
+  return requestJson({
+    url: "/api/links",
+    schema: linkSchema,
+    init: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     },
-    "Failed to save link"
-  );
+    fallbackError: "Failed to save link",
+  });
 }
 
-export function updateLink(id: number, input: LinkInput): Promise<Link> {
-  return requestJson(
-    `/api/links/${id}`,
-    linkSchema,
-    {
+export function updateLink(id: LinkId, input: LinkInput): Promise<Link> {
+  return requestJson({
+    url: `/api/links/${id}`,
+    schema: linkSchema,
+    init: {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     },
-    "Failed to update link"
-  );
+    fallbackError: "Failed to update link",
+  });
 }
 
 export function listLinkCategories(): Promise<string[]> {
-  return requestJson(
-    "/api/links/categories",
-    categoryListSchema,
-    undefined,
-    "Failed to load folder order"
-  );
+  return requestJson({
+    url: "/api/links/categories",
+    schema: categoryListSchema,
+    fallbackError: "Failed to load folder order",
+  });
 }
 
 export function reorderLinkCategories(categories: string[]): Promise<void> {
-  return requestVoid(
-    "/api/links/categories/reorder",
-    {
+  return requestVoid({
+    url: "/api/links/categories/reorder",
+    init: {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ categories }),
     },
-    "Failed to save folder order"
-  );
+    fallbackError: "Failed to save folder order",
+  });
 }
 
 export function renameLinkCategory(from: string, to: string): Promise<void> {
-  return requestVoid(
-    "/api/links/categories",
-    {
+  return requestVoid({
+    url: "/api/links/categories",
+    init: {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ from, to }),
     },
-    "Failed to rename category"
-  );
+    fallbackError: "Failed to rename category",
+  });
 }
 
 export interface LinkOrderInput {
-  id: number;
+  id: LinkId;
   category: string;
 }
 
 export function reorderLinks(links: LinkOrderInput[]): Promise<void> {
-  return requestVoid(
-    "/api/links/reorder",
-    {
+  return requestVoid({
+    url: "/api/links/reorder",
+    init: {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ links }),
     },
-    "Failed to save link order"
-  );
+    fallbackError: "Failed to save link order",
+  });
 }
 
-export function toggleLinkPin(id: number, pinned: boolean): Promise<Link> {
-  return requestJson(
-    `/api/links/${id}/pin`,
-    linkSchema,
-    {
+export function toggleLinkPin(id: LinkId, pinned: boolean): Promise<Link> {
+  return requestJson({
+    url: `/api/links/${id}/pin`,
+    schema: linkSchema,
+    init: {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pinned }),
     },
-    "Failed to update pin state"
-  );
+    fallbackError: "Failed to update pin state",
+  });
 }
 
-export function deleteLink(id: number): Promise<void> {
-  return requestVoid(
-    `/api/links/${id}`,
-    { method: "DELETE" },
-    "Failed to delete link"
-  );
+export function deleteLink(id: LinkId): Promise<void> {
+  return requestVoid({
+    url: `/api/links/${id}`,
+    init: { method: "DELETE" },
+    fallbackError: "Failed to delete link",
+  });
 }

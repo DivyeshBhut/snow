@@ -45,8 +45,7 @@ interface SgrStyle {
 
 function resolveBackspaces(text: string): string {
   const out: string[] = [];
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
+  for (const ch of text) {
     if (ch === "\b") {
       if (out.length > 0 && out[out.length - 1] !== "\n") {
         out.pop();
@@ -121,8 +120,8 @@ function applySgrCodes(style: SgrStyle, rawCodes: string) {
       : rawCodes.split(";").map((part) => (part === "" ? 0 : Number(part)));
 
   for (let i = 0; i < codes.length; i += 1) {
-    const code = codes[i]!;
-    if (Number.isNaN(code)) continue;
+    const code = codes[i];
+    if (code === undefined || Number.isNaN(code)) continue;
     if (code === 0) {
       style.bold = false;
       style.dim = false;

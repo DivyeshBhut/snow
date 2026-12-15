@@ -1,5 +1,6 @@
 import pg from "pg";
 import dotenv from "dotenv";
+import type { LinkId, ServerId, ServerRunId } from "./ids.js";
 
 dotenv.config();
 
@@ -12,7 +13,7 @@ export const pool = new Pool({
 });
 
 export interface LinkRow {
-  id: number;
+  id: LinkId;
   title: string;
   url: string;
   category: string;
@@ -21,7 +22,7 @@ export interface LinkRow {
 }
 
 export interface ServerRow {
-  id: number;
+  id: ServerId;
   name: string;
   host: string;
   port: number;
@@ -34,8 +35,8 @@ export interface ServerRow {
 }
 
 export interface ServerRunRow {
-  id: number;
-  server_id: number;
+  id: ServerRunId;
+  server_id: ServerId;
   status: string;
   exit_code: number | null;
   output: string;

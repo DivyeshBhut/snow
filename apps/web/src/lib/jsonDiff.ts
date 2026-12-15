@@ -1,11 +1,9 @@
-export type JsonDiffKind = "added" | "removed" | "changed";
+export type JsonDiffEntry =
+  | { path: string; kind: "added"; after: unknown }
+  | { path: string; kind: "removed"; before: unknown }
+  | { path: string; kind: "changed"; before: unknown; after: unknown };
 
-export interface JsonDiffEntry {
-  path: string;
-  kind: JsonDiffKind;
-  before?: unknown;
-  after?: unknown;
-}
+export type JsonDiffKind = JsonDiffEntry["kind"];
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
@@ -164,8 +162,11 @@ function diffLcsRange(
     for (let j = n - 1; j >= 0; j -= 1) {
       table[rowOffset + j] =
         lKey === rightKeys[rightStart + j]
-          ? table[nextRowOffset + j + 1]! + 1
-          : Math.max(table[nextRowOffset + j]!, table[rowOffset + j + 1]!);
+          ? (table[nextRowOffset + j + 1] ?? 0) + 1
+          : Math.max(
+              table[nextRowOffset + j] ?? 0,
+              table[rowOffset + j + 1] ?? 0
+            );
     }
   }
 
@@ -199,7 +200,8 @@ function diffLcsRange(
       j += 1;
     } else if (
       j >= n ||
-      (i < m && table[(i + 1) * width + j]! >= table[i * width + j + 1]!)
+      (i < m &&
+        (table[(i + 1) * width + j] ?? 0) >= (table[i * width + j + 1] ?? 0))
     ) {
       removedRun.push(leftStart + i);
       i += 1;
@@ -222,7 +224,8 @@ function findUniqueAnchors(
   const leftCounts = new Map<string, number>();
   const leftPos = new Map<string, number>();
   for (let i = leftStart; i < leftEnd; i += 1) {
-    const key = leftKeys[i]!;
+    const key = leftKeys[i];
+    if (key === undefined) continue;
     leftCounts.set(key, (leftCounts.get(key) ?? 0) + 1);
     leftPos.set(key, i);
   }
@@ -230,16 +233,25 @@ function findUniqueAnchors(
   const rightCounts = new Map<string, number>();
   const rightPos = new Map<string, number>();
   for (let j = rightStart; j < rightEnd; j += 1) {
-    const key = rightKeys[j]!;
+    const key = rightKeys[j];
+    if (key === undefined) continue;
     rightCounts.set(key, (rightCounts.get(key) ?? 0) + 1);
     rightPos.set(key, j);
   }
 
   const pairs: Array<[number, number]> = [];
   for (let i = leftStart; i < leftEnd; i += 1) {
-    const key = leftKeys[i]!;
-    if (leftCounts.get(key) === 1 && rightCounts.get(key) === 1) {
-      pairs.push([leftPos.get(key)!, rightPos.get(key)!]);
+    const key = leftKeys[i];
+    if (key === undefined) continue;
+    const leftIndex = leftPos.get(key);
+    const rightIndex = rightPos.get(key);
+    if (
+      leftCounts.get(key) === 1 &&
+      rightCounts.get(key) === 1 &&
+      leftIndex !== undefined &&
+      rightIndex !== undefined
+    ) {
+      pairs.push([leftIndex, rightIndex]);
     }
   }
   if (pairs.length <= 1) return pairs;
@@ -248,23 +260,28 @@ function findUniqueAnchors(
   const tails: number[] = [];
   const prev = new Int32Array(pairs.length).fill(-1);
   for (let i = 0; i < pairs.length; i += 1) {
-    const r = pairs[i]![1];
+    const pair = pairs[i];
+    if (!pair) continue;
+    const r = pair[1];
     let lo = 0;
     let hi = tails.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (pairs[tails[mid]!]![1] < r) lo = mid + 1;
+      const tailIndex = tails[mid];
+      const tailPair = tailIndex !== undefined ? pairs[tailIndex] : undefined;
+      if (tailPair && tailPair[1] < r) lo = mid + 1;
       else hi = mid;
     }
-    if (lo > 0) prev[i] = tails[lo - 1]!;
+    if (lo > 0) prev[i] = tails[lo - 1] ?? -1;
     tails[lo] = i;
   }
 
   const lis: Array<[number, number]> = [];
   let idx = tails[tails.length - 1] ?? -1;
   while (idx !== -1) {
-    lis.push(pairs[idx]!);
-    idx = prev[idx]!;
+    const pair = pairs[idx];
+    if (pair) lis.push(pair);
+    idx = prev[idx] ?? -1;
   }
   lis.reverse();
   return lis;
@@ -336,7 +353,8 @@ function diffRange(
   }
 
   for (let k = suffix.length - 1; k >= 0; k -= 1) {
-    rows.push(suffix[k]!);
+    const row = suffix[k];
+    if (row) rows.push(row);
   }
 }
 

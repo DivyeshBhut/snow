@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool, type LinkRow, type ServerRow } from "../db.js";
+import { logError } from "../logger.js";
 
 const router = Router();
 
@@ -80,7 +81,7 @@ router.get("/", async (_req, res) => {
       })),
     });
   } catch (err) {
-    console.error("backup_export_failed", err);
+    logError("backup_export_failed", err);
     res.status(500).json({ error: "Failed to export backup" });
   }
 });
@@ -205,7 +206,7 @@ router.post("/import", async (req, res) => {
     res.json({ mode, importedLinks, importedServers });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    console.error("backup_import_failed", err);
+    logError("backup_import_failed", err, { mode });
     res.status(500).json({ error: "Failed to import backup" });
   } finally {
     client.release();

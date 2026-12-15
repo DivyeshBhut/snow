@@ -167,3 +167,27 @@ test("diffJsonLines handles 4000+ line JSONs with scattered edits", () => {
   const changed = rows.filter((row) => row.kind === "changed");
   assert.equal(changed.length, 10);
 });
+
+test("diffJson returns a discriminated union with kind-specific values", () => {
+  const entries = diffJson(
+    { removedKey: 1, changedKey: "old" },
+    { addedKey: 2, changedKey: "new" }
+  );
+
+  const summary = entries.map((entry) => {
+    switch (entry.kind) {
+      case "added":
+        return `${entry.path}:+${String(entry.after)}`;
+      case "removed":
+        return `${entry.path}:-${String(entry.before)}`;
+      case "changed":
+        return `${entry.path}:${String(entry.before)}->${String(entry.after)}`;
+    }
+  });
+
+  assert.deepEqual(summary, [
+    "$.removedKey:-1",
+    "$.changedKey:old->new",
+    "$.addedKey:+2",
+  ]);
+});

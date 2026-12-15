@@ -59,7 +59,10 @@ export function decryptSecret(stored: string): string {
     throw new Error("Invalid encrypted secret format");
   }
 
-  const [ivB64, tagB64, dataB64] = parts as [string, string, string];
+  const [ivB64, tagB64, dataB64] = parts;
+  if (!ivB64 || !tagB64 || !dataB64) {
+    throw new Error("Invalid encrypted secret format");
+  }
   const decipher = crypto.createDecipheriv(
     "aes-256-gcm",
     getEncryptionKey(),
@@ -73,13 +76,36 @@ export function decryptSecret(stored: string): string {
   return decrypted.toString("utf8");
 }
 
-export function resolveNextPassword(input: {
+export type PasswordChange =
+  | { kind: "preserve" }
+  | { kind: "clear" }
+  | { kind: "replace"; password: string };
+
+export function toPasswordChange(input: {
   password?: string;
   clearPassword?: boolean;
-}): string | null {
-  if (input.clearPassword) return "";
+}): PasswordChange {
+  if (input.clearPassword) return { kind: "clear" };
   if (typeof input.password === "string" && input.password.length > 0) {
-    return encryptSecret(input.password);
+    return { kind: "replace", password: input.password };
   }
-  return null;
+  return { kind: "preserve" };
+}
+
+export function resolveNextPassword(
+  change: PasswordChange | { password?: string; clearPassword?: boolean }
+): string | null {
+  const normalized = "kind" in change ? change : toPasswordChange(change);
+  switch (normalized.kind) {
+    case "clear":
+      return "";
+    case "replace":
+      return encryptSecret(normalized.password);
+    case "preserve":
+      return null;
+    default: {
+      const _exhaustive: never = normalized;
+      return _exhaustive;
+    }
+  }
 }

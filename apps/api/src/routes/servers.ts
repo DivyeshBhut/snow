@@ -1,7 +1,19 @@
 import { Router } from "express";
 import { z } from "zod";
-import { decryptSecret, encryptSecret, resolveNextPassword } from "../crypto.js";
+import {
+  decryptSecret,
+  encryptSecret,
+  resolveNextPassword,
+  toPasswordChange,
+} from "../crypto.js";
 import { pool, type ServerRow, type ServerRunRow } from "../db.js";
+import {
+  parseServerId,
+  parseServerRunId,
+  type ServerId,
+  type ServerRunId,
+} from "../ids.js";
+import { logError } from "../logger.js";
 import { executeSshScript } from "../sshRunner.js";
 
 const router = Router();
@@ -63,8 +75,8 @@ type ServerSummaryRow = Omit<ServerRow, "password"> & {
 };
 
 let activeRun: {
-  serverId: number;
-  runId: number;
+  serverId: ServerId;
+  runId: ServerRunId;
   startedAt: string;
   getOutput: () => string;
   abort: () => void;
@@ -107,24 +119,6 @@ function formatServer(row: ServerSummaryRow) {
   };
 }
 
-function parseId(value: string | undefined): number | null {
-  const id = Number(value);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
-
-router.get("/active-run", (_req, res) => {
-  if (!activeRun) {
-    res.json(null);
-    return;
-  }
-  res.json({
-    serverId: activeRun.serverId,
-    runId: activeRun.runId,
-    startedAt: activeRun.startedAt,
-    output: activeRun.getOutput(),
-  });
-});
-
 router.get("/", async (_req, res) => {
   try {
     const result = await pool.query<ServerSummaryRow>(
@@ -132,7 +126,7 @@ router.get("/", async (_req, res) => {
     );
     res.json(result.rows.map(formatServer));
   } catch (err) {
-    console.error("servers_list_failed", err);
+    logError("servers_list_failed", err);
     res.status(500).json({ error: "Failed to fetch servers" });
   }
 });
@@ -163,7 +157,7 @@ router.post("/", async (req, res) => {
     }
     res.status(201).json(formatServer(row));
   } catch (err) {
-    console.error("server_create_failed", err);
+    logError("server_create_failed", err, { host, username });
     res.status(500).json({ error: "Failed to save server" });
   }
 });
@@ -197,7 +191,7 @@ router.patch("/reorder", async (req, res) => {
     res.status(204).send();
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    console.error("servers_reorder_failed", err);
+    logError("servers_reorder_failed", err, { count: ids.length });
     res.status(500).json({ error: "Failed to save server order" });
   } finally {
     client.release();
@@ -287,7 +281,7 @@ router.post("/test", async (req, res) => {
 });
 
 router.get("/:id/runs", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -308,14 +302,14 @@ router.get("/:id/runs", async (req, res) => {
     );
     res.json(result.rows.map(formatServerRun));
   } catch (err) {
-    console.error("server_runs_list_failed", err);
+    logError("server_runs_list_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to load run history" });
   }
 });
 
 router.get("/:id/runs/:runId", async (req, res) => {
-  const id = parseId(req.params.id);
-  const runId = parseId(req.params.runId);
+  const id = parseServerId(req.params.id);
+  const runId = parseServerRunId(req.params.runId);
   if (!id || !runId) {
     res.status(400).json({ error: "Invalid server or run ID" });
     return;
@@ -335,13 +329,13 @@ router.get("/:id/runs/:runId", async (req, res) => {
     }
     res.json(formatServerRun(row));
   } catch (err) {
-    console.error("server_run_get_failed", err);
+    logError("server_run_get_failed", err, { serverId: id, runId });
     res.status(500).json({ error: "Failed to load run output" });
   }
 });
 
 router.delete("/:id/runs", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -355,13 +349,13 @@ router.delete("/:id/runs", async (req, res) => {
     await pool.query("DELETE FROM server_runs WHERE server_id = $1", [id]);
     res.status(204).send();
   } catch (err) {
-    console.error("server_runs_clear_failed", err);
+    logError("server_runs_clear_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to clear run history" });
   }
 });
 
 router.post("/:id/stop", (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -376,7 +370,7 @@ router.post("/:id/stop", (req, res) => {
 });
 
 router.post("/:id/duplicate", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -399,13 +393,13 @@ router.post("/:id/duplicate", async (req, res) => {
     }
     res.status(201).json(formatServer(row));
   } catch (err) {
-    console.error("server_duplicate_failed", err);
+    logError("server_duplicate_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to duplicate server" });
   }
 });
 
 router.put("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -429,7 +423,9 @@ router.put("/:id", async (req, res) => {
     clearPassword,
     commands,
   } = parsed.data;
-  const nextPassword = resolveNextPassword({ password, clearPassword });
+  const nextPassword = resolveNextPassword(
+    toPasswordChange({ password, clearPassword })
+  );
 
   try {
     const result = await pool.query<ServerSummaryRow>(
@@ -447,13 +443,13 @@ router.put("/:id", async (req, res) => {
     }
     res.json(formatServer(row));
   } catch (err) {
-    console.error("server_update_failed", err);
+    logError("server_update_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to update server" });
   }
 });
 
 router.delete("/:id", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -467,13 +463,13 @@ router.delete("/:id", async (req, res) => {
     }
     res.status(204).send();
   } catch (err) {
-    console.error("server_delete_failed", err);
+    logError("server_delete_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to delete server" });
   }
 });
 
 router.post("/:id/run", async (req, res) => {
-  const id = parseId(req.params.id);
+  const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
     return;
@@ -484,7 +480,8 @@ router.post("/:id/run", async (req, res) => {
   }
 
   let server: ServerRow | undefined;
-  let runId: number;
+  let runId: ServerRunId;
+  let startedAt: string;
   try {
     const result = await pool.query<ServerRow>(
       "SELECT id, name, host, port, username, identity_file, password, position, commands, created_at FROM servers WHERE id = $1",
@@ -496,14 +493,22 @@ router.post("/:id/run", async (req, res) => {
       return;
     }
 
-    const runInsert = await pool.query<{ id: number; started_at: string }>(
+    const runInsert = await pool.query<{
+      id: ServerRunId;
+      started_at: string;
+    }>(
       "INSERT INTO server_runs (server_id, status, output) VALUES ($1, 'running', '') RETURNING id, started_at",
       [id]
     );
-    runId = runInsert.rows[0]!.id;
-    var startedAt = runInsert.rows[0]!.started_at;
+    const insertedRun = runInsert.rows[0];
+    if (!insertedRun) {
+      res.status(500).json({ error: "Failed to start server run" });
+      return;
+    }
+    runId = insertedRun.id;
+    startedAt = insertedRun.started_at;
   } catch (err) {
-    console.error("server_run_lookup_failed", err);
+    logError("server_run_lookup_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to start server run" });
     return;
   }
@@ -624,7 +629,7 @@ router.post("/:id/run", async (req, res) => {
       [id, MAX_RUN_HISTORY]
     );
   } catch (err) {
-    console.error("server_run_save_failed", err);
+    logError("server_run_save_failed", err, { serverId: id, runId });
   }
 });
 

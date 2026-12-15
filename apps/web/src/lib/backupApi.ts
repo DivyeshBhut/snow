@@ -40,26 +40,25 @@ const importResultSchema = z.object({
 export type ImportBackupResult = z.infer<typeof importResultSchema>;
 
 export function exportBackup(): Promise<BackupData> {
-  return requestJson(
-    "/api/backup",
-    backupDataSchema,
-    undefined,
-    "Failed to export backup"
-  );
+  return requestJson({
+    url: "/api/backup",
+    schema: backupDataSchema,
+    fallbackError: "Failed to export backup",
+  });
 }
 
 export function importBackup(
   backup: BackupData,
   mode: "merge" | "replace"
 ): Promise<ImportBackupResult> {
-  return requestJson(
-    "/api/backup/import",
-    importResultSchema,
-    {
+  return requestJson({
+    url: "/api/backup/import",
+    schema: importResultSchema,
+    init: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode, backup }),
     },
-    "Failed to import backup"
-  );
+    fallbackError: "Failed to import backup",
+  });
 }

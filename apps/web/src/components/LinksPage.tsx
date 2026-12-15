@@ -50,6 +50,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { HoverTooltip } from "@/components/ui/tooltip";
 import { groupByCategory, moveCategory } from "@/lib/groupByCategory";
+import { type LinkId } from "@/lib/ids";
 import {
   createLink,
   deleteLink,
@@ -390,7 +391,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     () => readStoredString("utility.links.activeFolder") ?? ALL_FOLDERS
   );
   const [query, setQuery] = useState("");
-  const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<LinkId | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingLink, setEditingLink] = useState<Link | null>(null);
@@ -398,7 +399,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<Link | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [draggingId, setDraggingId] = useState<LinkId | null>(null);
   const [draggingFolder, setDraggingFolder] = useState<string | null>(null);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
   const [folderDropHint, setFolderDropHint] = useState<{
@@ -406,7 +407,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     edge: "before" | "after";
   } | null>(null);
   const [dropHint, setDropHint] = useState<{
-    id: number;
+    id: LinkId;
     edge: "before" | "after";
   } | null>(null);
 
@@ -417,7 +418,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
       setLoading(true);
       const [loadedLinks, loadedCategories] = await Promise.all([
         listLinks(),
-        listLinkCategories().catch(() => [] as string[]),
+        listLinkCategories().catch((): string[] => []),
       ]);
       setLinks(loadedLinks);
       setCategoryOrder(loadedCategories);
@@ -459,9 +460,12 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
 
   useEffect(() => {
     function handleSelectFolder(event: Event) {
-      const detail = (event as CustomEvent<string>).detail;
-      if (typeof detail === "string" && detail) {
-        setActiveFolder(detail);
+      if (
+        event instanceof CustomEvent &&
+        typeof event.detail === "string" &&
+        event.detail
+      ) {
+        setActiveFolder(event.detail);
       }
     }
     window.addEventListener("utility:select-folder", handleSelectFolder);
@@ -603,12 +607,17 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     }
   }
 
-  async function persistMove(
-    linkId: number,
-    targetId: number | null,
-    edge: "before" | "after",
-    category: string
-  ) {
+  async function persistMove({
+    linkId,
+    targetId,
+    edge,
+    category,
+  }: {
+    linkId: LinkId;
+    targetId: LinkId | null;
+    edge: "before" | "after";
+    category: string;
+  }) {
     const previous = links;
     const next = moveLink(links, linkId, targetId, edge, category);
     if (next === previous) return;
@@ -660,7 +669,12 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     const rect = event.currentTarget.getBoundingClientRect();
     const edge =
       event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    await persistMove(linkId, target.id, edge, target.category);
+    await persistMove({
+      linkId,
+      targetId: target.id,
+      edge,
+      category: target.category,
+    });
   }
 
   async function persistFolderOrder(nextOrder: string[]) {
@@ -734,7 +748,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
 
     const moved = links.find((item) => item.id === linkId);
     if (!moved || moved.category === category) return;
-    await persistMove(linkId, null, "after", category);
+    await persistMove({ linkId, targetId: null, edge: "after", category });
     toast.success(`Moved "${moved.title}" to ${category}`);
   }
 
@@ -777,13 +791,29 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     const previous = siblings[index - 1];
     const next = siblings[index + 1];
     if (event.key === "ArrowUp" && previous) {
-      void persistMove(link.id, previous.id, "before", link.category);
+      void persistMove({
+        linkId: link.id,
+        targetId: previous.id,
+        edge: "before",
+        category: link.category,
+      });
     } else if (event.key === "ArrowDown" && next) {
-      void persistMove(link.id, next.id, "after", link.category);
+      void persistMove({
+        linkId: link.id,
+        targetId: next.id,
+        edge: "after",
+        category: link.category,
+      });
     }
   }
 
-  function openLinksInNewTabs(items: readonly Link[], label?: string) {
+  function openLinksInNewTabs({
+    items,
+    label,
+  }: {
+    items: readonly Link[];
+    label?: string;
+  }) {
     if (items.length === 0) return;
     let blocked = 0;
     for (const item of items) {
@@ -1035,10 +1065,13 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                     variant="outline"
                     size="sm"
                     onClick={() =>
-                      openLinksInNewTabs(
-                        folderItems,
-                        activeFolder === ALL_FOLDERS ? undefined : activeFolder
-                      )
+                      openLinksInNewTabs({
+                        items: folderItems,
+                        label:
+                          activeFolder === ALL_FOLDERS
+                            ? undefined
+                            : activeFolder,
+                      })
                     }
                     className="h-7 gap-1.5 px-2.5 text-xs"
                   >

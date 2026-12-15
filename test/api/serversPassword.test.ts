@@ -4,6 +4,7 @@ import {
   decryptSecret,
   encryptSecret,
   resolveNextPassword,
+  toPasswordChange,
 } from "../../apps/api/src/crypto.js";
 
 process.env.ENCRYPTION_KEY = "unit-test-encryption-key";
@@ -46,4 +47,17 @@ test("resolveNextPassword preserves, replaces, or clears password accurately", (
   const updated = resolveNextPassword({ password: "new-password" });
   assert.ok(typeof updated === "string" && updated.startsWith("enc:v1:"));
   assert.equal(decryptSecret(updated), "new-password");
+});
+
+test("toPasswordChange normalizes inputs into a discriminated union", () => {
+  assert.deepEqual(toPasswordChange({}), { kind: "preserve" });
+  assert.deepEqual(toPasswordChange({ password: "" }), { kind: "preserve" });
+  assert.deepEqual(
+    toPasswordChange({ password: "secret", clearPassword: true }),
+    { kind: "clear" }
+  );
+  assert.deepEqual(toPasswordChange({ password: "secret" }), {
+    kind: "replace",
+    password: "secret",
+  });
 });

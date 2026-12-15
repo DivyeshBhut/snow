@@ -6,7 +6,6 @@ import {
   useState,
   type ChangeEvent,
   type ClipboardEvent,
-  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -80,14 +79,16 @@ async function loadJsonInput(raw: string): Promise<unknown> {
       throw new Error(`Could not load URL (HTTP ${response.status}).`);
     }
     try {
-      return JSON.parse(await response.text());
+      const parsed: unknown = JSON.parse(await response.text());
+      return parsed;
     } catch {
       throw new Error("The URL did not return valid JSON.");
     }
   }
 
   try {
-    return JSON.parse(value);
+    const parsed: unknown = JSON.parse(value);
+    return parsed;
   } catch (error) {
     throw new Error(errorMessage(error));
   }
@@ -886,7 +887,8 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
       }
 
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
+      const target =
+        event.target instanceof HTMLElement ? event.target : null;
       if (
         target &&
         (target.tagName === "INPUT" ||
@@ -1043,7 +1045,7 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
 
       <div
         ref={splitContainerRef}
-        style={{ "--split": `${splitPercent}%` } as CSSProperties}
+        style={{ "--split": `${splitPercent}%` }}
         className="flex min-h-0 flex-1 flex-col bg-background lg:flex-row lg:pb-2"
       >
         <JsonInputPanel

@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type DragEvent as ReactDragEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -65,6 +64,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { HoverTooltip } from "@/components/ui/tooltip";
+import { isServerId, type ServerId, type ServerRunId } from "@/lib/ids";
 import { moveServer, type DropEdge } from "@/lib/moveServer";
 import {
   clearServerRuns,
@@ -138,11 +138,90 @@ function formatSshTarget(server: Server): string {
   return `ssh${keyFlag}${portFlag} ${server.username}@${server.host}`;
 }
 
-interface RunState {
-  serverId: number;
-  output: string;
-  status: ServerRunStatus;
-  code?: number;
+type RunState =
+  | { serverId: ServerId; status: "running"; output: string }
+  | {
+      serverId: ServerId;
+      status: Exclude<ServerRunStatus, "running">;
+      output: string;
+      code?: number;
+    };
+
+type DisplayedRun =
+  | { status: "running"; output: string; startedAt?: string }
+  | {
+      status: Exclude<ServerRunStatus, "running">;
+      output: string;
+      code?: number;
+      startedAt?: string;
+    };
+
+function toDisplayedRun(run: ServerRun): DisplayedRun {
+  const output = run.output ?? "";
+  const code = run.exitCode ?? undefined;
+  const startedAt = run.startedAt;
+  if (run.status === "running") {
+    return { status: "running", output, startedAt };
+  }
+  return { status: run.status, output, code, startedAt };
+}
+
+function getRunStatusDotClass(status?: ServerRunStatus): string {
+  if (!status) return "border-muted-foreground/45";
+  switch (status) {
+    case "running":
+      return "animate-pulse border-amber-500";
+    case "success":
+      return "border-emerald-500";
+    case "stopped":
+      return "border-amber-500/80";
+    case "failed":
+      return "border-red-500";
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+function getRunBadgePresentation(
+  status: Exclude<ServerRunStatus, "running">
+): { variant: "secondary" | "outline" | "destructive"; label: string } {
+  switch (status) {
+    case "success":
+      return { variant: "secondary", label: "Success" };
+    case "stopped":
+      return { variant: "outline", label: "Stopped" };
+    case "failed":
+      return { variant: "destructive", label: "Failed" };
+    default: {
+      const _exhaustive: never = status;
+      return _exhaustive;
+    }
+  }
+}
+
+function getRunFooterPresentation(run: DisplayedRun): {
+  colorClass: string;
+  label: string;
+} {
+  switch (run.status) {
+    case "running":
+      return { colorClass: "text-amber-400", label: "Running" };
+    case "success":
+      return { colorClass: "text-emerald-400", label: "Completed" };
+    case "stopped":
+      return { colorClass: "text-amber-400", label: "Stopped" };
+    case "failed":
+      return {
+        colorClass: "text-red-400",
+        label: `Failed${run.code !== undefined ? ` (exit ${run.code})` : ""}`,
+      };
+    default: {
+      const _exhaustive: never = run;
+      return _exhaustive;
+    }
+  }
 }
 
 function formatRunTimestamp(iso: string): string {
@@ -161,11 +240,7 @@ function StatusDot({ status }: { status?: ServerRunStatus }) {
     <span
       className={cn(
         "size-3.5 shrink-0 rounded-full border-2 bg-transparent",
-        !status && "border-muted-foreground/45",
-        status === "running" && "animate-pulse border-amber-500",
-        status === "success" && "border-emerald-500",
-        status === "stopped" && "border-amber-500/80",
-        status === "failed" && "border-red-500"
+        getRunStatusDotClass(status)
       )}
     />
   );
@@ -525,9 +600,9 @@ function ServerFormDialog({
 export function ServersPage() {
   const [servers, setServers] = useState<Server[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<number | null>(() => {
+  const [selectedId, setSelectedId] = useState<ServerId | null>(() => {
     const saved = readStoredNumber("utility.servers.selectedId");
-    return saved !== null && Number.isInteger(saved) ? saved : null;
+    return isServerId(saved) ? saved : null;
   });
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -535,19 +610,19 @@ export function ServersPage() {
   const [deleteTarget, setDeleteTarget] = useState<Server | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
-  const [testingId, setTestingId] = useState<number | null>(null);
-  const [stoppingId, setStoppingId] = useState<number | null>(null);
+  const [testingId, setTestingId] = useState<ServerId | null>(null);
+  const [stoppingId, setStoppingId] = useState<ServerId | null>(null);
   const [runTarget, setRunTarget] = useState<Server | null>(null);
   const [runs, setRuns] = useState<Record<number, RunState>>({});
   const [historyByServer, setHistoryByServer] = useState<
     Record<number, ServerRun[]>
   >({});
   const [selectedRunIdByServer, setSelectedRunIdByServer] = useState<
-    Record<number, number | null>
+    Record<number, ServerRunId | null>
   >({});
-  const [loadingRunId, setLoadingRunId] = useState<number | null>(null);
+  const [loadingRunId, setLoadingRunId] = useState<ServerRunId | null>(null);
   const [showAllRuns, setShowAllRuns] = useState(false);
-  const stopRequestedRef = useRef<Set<number>>(new Set());
+  const stopRequestedRef = useRef<Set<ServerId>>(new Set());
   const [splitPercent, setSplitPercent] = useState<number>(() => {
     const saved = readStoredNumber("utility.servers.split");
     return saved !== null ? clampSplit(saved) : 50;
@@ -559,9 +634,11 @@ export function ServersPage() {
     const saved = readStoredString("utility.servers.collapsed");
     return saved === "commands" || saved === "terminal" ? saved : null;
   });
-  const [draggingServerId, setDraggingServerId] = useState<number | null>(null);
+  const [draggingServerId, setDraggingServerId] = useState<ServerId | null>(
+    null
+  );
   const [serverDropHint, setServerDropHint] = useState<{
-    id: number;
+    id: ServerId;
     edge: DropEdge;
   } | null>(null);
 
@@ -569,7 +646,7 @@ export function ServersPage() {
   const commandGutterRef = useRef<HTMLDivElement>(null);
   const outputRef = useRef<HTMLPreElement>(null);
   const stickToBottomRef = useRef(true);
-  const streamingServerIdRef = useRef<number | null>(null);
+  const streamingServerIdRef = useRef<ServerId | null>(null);
 
   async function fetchServers() {
     try {
@@ -607,9 +684,8 @@ export function ServersPage() {
 
   useEffect(() => {
     function handleSelectServer(event: Event) {
-      const detail = (event as CustomEvent<number>).detail;
-      if (typeof detail === "number" && Number.isInteger(detail)) {
-        setSelectedId(detail);
+      if (event instanceof CustomEvent && isServerId(event.detail)) {
+        setSelectedId(event.detail);
       }
     }
     window.addEventListener("utility:select-server", handleSelectServer);
@@ -666,11 +742,15 @@ export function ServersPage() {
     return lines.join("\n");
   }, [commandLineCount]);
 
-  async function saveInlineCommands(
-    server: Server,
-    nextCommands: string,
-    { silent = false }: { silent?: boolean } = {}
-  ): Promise<Server | null> {
+  async function saveInlineCommands({
+    server,
+    nextCommands,
+    silent = false,
+  }: {
+    server: Server;
+    nextCommands: string;
+    silent?: boolean;
+  }): Promise<Server | null> {
     if (!nextCommands.trim()) {
       toast.error("Commands cannot be empty");
       setCommandsDraft(server.commands);
@@ -721,22 +801,10 @@ export function ServersPage() {
     return activeHistory[0];
   }, [activeHistory, selectedHistoryId]);
 
-  const displayedRun:
-    | {
-        status: ServerRunStatus;
-        output: string;
-        code?: number;
-        startedAt?: string;
-      }
-    | undefined = activeRun
+  const displayedRun: DisplayedRun | undefined = activeRun
     ? activeRun
     : selectedHistoryRun
-      ? {
-          status: selectedHistoryRun.status,
-          output: selectedHistoryRun.output ?? "",
-          code: selectedHistoryRun.exitCode ?? undefined,
-          startedAt: selectedHistoryRun.startedAt,
-        }
+      ? toDisplayedRun(selectedHistoryRun)
       : undefined;
 
   const formattedOutput = useMemo(
@@ -749,7 +817,7 @@ export function ServersPage() {
     [displayedRun?.output]
   );
 
-  async function handleSelectHistoryRun(serverId: number, item: ServerRun) {
+  async function handleSelectHistoryRun(serverId: ServerId, item: ServerRun) {
     setRuns((prev) => {
       const next = { ...prev };
       delete next[serverId];
@@ -776,7 +844,7 @@ export function ServersPage() {
     }
   }
 
-  async function refreshServerHistory(serverId: number) {
+  async function refreshServerHistory(serverId: ServerId) {
     try {
       const list = await listServerRuns(serverId);
       setHistoryByServer((prev) => ({ ...prev, [serverId]: list }));
@@ -989,7 +1057,7 @@ export function ServersPage() {
 
   function handleServerDragStart(
     event: ReactDragEvent<HTMLDivElement>,
-    serverId: number
+    serverId: ServerId
   ) {
     event.dataTransfer.setData("text/plain", String(serverId));
     event.dataTransfer.effectAllowed = "move";
@@ -998,7 +1066,7 @@ export function ServersPage() {
 
   function handleServerDragOver(
     event: ReactDragEvent<HTMLDivElement>,
-    targetId: number
+    targetId: ServerId
   ) {
     if (draggingServerId === null || draggingServerId === targetId) return;
     event.preventDefault();
@@ -1013,7 +1081,7 @@ export function ServersPage() {
 
   async function handleServerDrop(
     event: ReactDragEvent<HTMLDivElement>,
-    targetId: number
+    targetId: ServerId
   ) {
     event.preventDefault();
     const draggedId =
@@ -1021,7 +1089,7 @@ export function ServersPage() {
     const edge = serverDropHint?.edge ?? "before";
     setDraggingServerId(null);
     setServerDropHint(null);
-    if (!Number.isInteger(draggedId) || draggedId === targetId) return;
+    if (!isServerId(draggedId) || draggedId === targetId) return;
     const next = moveServer(servers, draggedId, targetId, edge);
     if (next !== servers) {
       await persistServerOrder(next, servers);
@@ -1030,7 +1098,7 @@ export function ServersPage() {
 
   function handleServerReorderKey(
     event: ReactKeyboardEvent<HTMLSpanElement>,
-    serverId: number
+    serverId: ServerId
   ) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
@@ -1083,7 +1151,7 @@ export function ServersPage() {
     }
   }
 
-  async function handleClearOutput(serverId: number) {
+  async function handleClearOutput(serverId: ServerId) {
     setRuns((prev) => {
       const next = { ...prev };
       delete next[serverId];
@@ -1354,23 +1422,12 @@ export function ServersPage() {
                   <h2 className="truncate text-sm font-semibold text-foreground">
                     {activeServer.name}
                   </h2>
-                  {displayedRun && displayedRun.status !== "running" && (
-                    <Badge
-                      variant={
-                        displayedRun.status === "success"
-                          ? "secondary"
-                          : displayedRun.status === "stopped"
-                            ? "outline"
-                            : "destructive"
-                      }
-                    >
-                      {displayedRun.status === "success"
-                        ? "Success"
-                        : displayedRun.status === "stopped"
-                          ? "Stopped"
-                          : "Failed"}
-                    </Badge>
-                  )}
+                  {displayedRun &&
+                    displayedRun.status !== "running" &&
+                    (() => {
+                      const badge = getRunBadgePresentation(displayedRun.status);
+                      return <Badge variant={badge.variant}>{badge.label}</Badge>;
+                    })()}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1381,7 +1438,10 @@ export function ServersPage() {
                       variant="outline"
                       disabled={savingCommands}
                       onClick={() =>
-                        void saveInlineCommands(activeServer, commandsDraft)
+                        void saveInlineCommands({
+                          server: activeServer,
+                          nextCommands: commandsDraft,
+                        })
                       }
                     >
                       {savingCommands ? "Saving..." : "Save"}
@@ -1499,7 +1559,7 @@ export function ServersPage() {
 
               <div
                 ref={splitContainerRef}
-                style={{ "--split": `${splitPercent}%` } as CSSProperties}
+                style={{ "--split": `${splitPercent}%` }}
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <div
@@ -1539,7 +1599,9 @@ export function ServersPage() {
                             commandsDraft.trim() &&
                             !savingCommands
                           ) {
-                            void saveInlineCommands(activeServer, commandsDraft, {
+                            void saveInlineCommands({
+                              server: activeServer,
+                              nextCommands: commandsDraft,
                               silent: true,
                             });
                           }
@@ -1551,10 +1613,10 @@ export function ServersPage() {
                           ) {
                             event.preventDefault();
                             if (activeServer && !savingCommands) {
-                              void saveInlineCommands(
-                                activeServer,
-                                commandsDraft
-                              );
+                              void saveInlineCommands({
+                                server: activeServer,
+                                nextCommands: commandsDraft,
+                              });
                             }
                           }
                         }}
@@ -1712,30 +1774,16 @@ export function ServersPage() {
                         )}
                     </span>
                     <div className="flex items-center gap-2">
-                      {displayedRun && (
-                        <span
-                          className={cn(
-                            displayedRun.status === "success" &&
-                              "text-emerald-400",
-                            displayedRun.status === "failed" && "text-red-400",
-                            (displayedRun.status === "running" ||
-                              displayedRun.status === "stopped") &&
-                              "text-amber-400"
-                          )}
-                        >
-                          {displayedRun.status === "running"
-                            ? "Running"
-                            : displayedRun.status === "success"
-                              ? "Completed"
-                              : displayedRun.status === "stopped"
-                                ? "Stopped"
-                                : `Failed${
-                                    displayedRun.code !== undefined
-                                      ? ` (exit ${displayedRun.code})`
-                                      : ""
-                                  }`}
-                        </span>
-                      )}
+                      {displayedRun &&
+                        (() => {
+                          const presentation =
+                            getRunFooterPresentation(displayedRun);
+                          return (
+                            <span className={presentation.colorClass}>
+                              {presentation.label}
+                            </span>
+                          );
+                        })()}
                       {formattedOutput && collapsedPane !== "terminal" && (
                         <button
                           type="button"
@@ -1861,7 +1909,9 @@ export function ServersPage() {
                   const ready =
                     target.id === activeServer?.id &&
                     commandsDraft !== target.commands
-                      ? await saveInlineCommands(target, commandsDraft, {
+                      ? await saveInlineCommands({
+                          server: target,
+                          nextCommands: commandsDraft,
                           silent: true,
                         })
                       : target;

@@ -20,12 +20,19 @@ export async function readApiErrorMessage(
   return fallback || `Request failed with status ${res.status}`;
 }
 
-export async function requestJson<T>(
-  url: string,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
-  init?: RequestInit,
-  fallbackError?: string
-): Promise<T> {
+export interface RequestJsonOptions<T> {
+  url: string;
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  init?: RequestInit;
+  fallbackError?: string;
+}
+
+export async function requestJson<T>({
+  url,
+  schema,
+  init,
+  fallbackError,
+}: RequestJsonOptions<T>): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));
@@ -34,11 +41,17 @@ export async function requestJson<T>(
   return schema.parse(raw);
 }
 
-export async function requestVoid(
-  url: string,
-  init?: RequestInit,
-  fallbackError?: string
-): Promise<void> {
+export interface RequestVoidOptions {
+  url: string;
+  init?: RequestInit;
+  fallbackError?: string;
+}
+
+export async function requestVoid({
+  url,
+  init,
+  fallbackError,
+}: RequestVoidOptions): Promise<void> {
   const res = await fetch(url, init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));

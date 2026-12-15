@@ -5,6 +5,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { initDb, pool } from "./db.js";
+import { logError, logInfo } from "./logger.js";
 import backupRouter from "./routes/backup.js";
 import linksRouter from "./routes/links.js";
 import serversRouter from "./routes/servers.js";
@@ -76,11 +77,11 @@ async function start() {
   await initDbWithRetry();
   const host = process.env.API_HOST || "127.0.0.1";
   app.listen(port, host, () => {
-    console.log(`Utility listening on http://${host}:${port}`);
+    logInfo("server_started", { host, port });
   });
 }
 
 start().catch((err) => {
-  console.error("server_start_failed", err);
+  logError("server_start_failed", err);
   process.exit(1);
 });

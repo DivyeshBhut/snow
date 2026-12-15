@@ -14,8 +14,6 @@ export interface SshScriptOptions {
   script: string;
   timeoutMs: number;
   onChunk: (type: "stdout" | "stderr", data: string) => void;
-  canWrite?: () => boolean;
-  onDrainReady?: (resume: () => void) => void;
 }
 
 export interface SshScriptResult {
