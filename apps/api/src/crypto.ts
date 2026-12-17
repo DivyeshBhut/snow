@@ -10,11 +10,15 @@ function getKeyFilePath(): string {
 }
 
 let cachedKey: Buffer | null = null;
+let cachedEnvKey: { secret: string; key: Buffer } | null = null;
 
 function getEncryptionKey(): Buffer {
   const envSecret = process.env.ENCRYPTION_KEY?.trim();
   if (envSecret) {
-    return crypto.scryptSync(envSecret, "utility-server-secrets", 32);
+    if (cachedEnvKey?.secret === envSecret) return cachedEnvKey.key;
+    const key = crypto.scryptSync(envSecret, "utility-server-secrets", 32);
+    cachedEnvKey = { secret: envSecret, key };
+    return key;
   }
 
   if (cachedKey) return cachedKey;

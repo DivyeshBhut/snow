@@ -115,6 +115,7 @@ router.post("/import", async (req, res) => {
       categorySet.add(link.category.trim() || "General");
     }
 
+    const categories = [...categorySet];
     let nextCatPos = 0;
     if (mode === "merge") {
       const catPosRes = await client.query<{ next_pos: number }>(
@@ -122,13 +123,12 @@ router.post("/import", async (req, res) => {
       );
       nextCatPos = catPosRes.rows[0]?.next_pos ?? 0;
     }
-
-    for (const category of categorySet) {
+    if (categories.length > 0) {
       await client.query(
         `INSERT INTO link_categories (name, position)
-         VALUES ($1, $2)
+         SELECT unnest($1::text[]), unnest($2::int[])
          ON CONFLICT (name) DO NOTHING`,
-        [category, nextCatPos++]
+        [categories, categories.map((_, index) => nextCatPos + index)]
       );
     }
 
@@ -148,18 +148,39 @@ router.post("/import", async (req, res) => {
       nextLinkPos = posRes.rows[0]?.next_pos ?? 0;
     }
 
-    let importedLinks = 0;
+    const linksToInsert: {
+      title: string;
+      url: string;
+      category: string;
+      pinned: boolean;
+    }[] = [];
     for (const link of backup.links) {
       const category = link.category.trim() || "General";
       const key = `${category}\0${link.url}`;
       if (mode === "merge" && existingLinkKeys.has(key)) continue;
       existingLinkKeys.add(key);
-      await client.query(
-        "INSERT INTO links (title, url, category, pinned, position) VALUES ($1, $2, $3, $4, $5)",
-        [link.title, link.url, category, Boolean(link.pinned), nextLinkPos++]
-      );
-      importedLinks++;
+      linksToInsert.push({
+        title: link.title,
+        url: link.url,
+        category,
+        pinned: Boolean(link.pinned),
+      });
     }
+    if (linksToInsert.length > 0) {
+      await client.query(
+        `INSERT INTO links (title, url, category, pinned, position)
+         SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::text[]),
+                unnest($4::boolean[]), unnest($5::int[])`,
+        [
+          linksToInsert.map((link) => link.title),
+          linksToInsert.map((link) => link.url),
+          linksToInsert.map((link) => link.category),
+          linksToInsert.map((link) => link.pinned),
+          linksToInsert.map((_, index) => nextLinkPos + index),
+        ]
+      );
+    }
+    const importedLinks = linksToInsert.length;
 
     const existingServerKeys = new Set<string>();
     let nextServerPos = 0;
@@ -181,26 +202,38 @@ router.post("/import", async (req, res) => {
       nextServerPos = posRes.rows[0]?.next_pos ?? 0;
     }
 
-    let importedServers = 0;
+    const serversToInsert: {
+      name: string;
+      host: string;
+      port: number;
+      username: string;
+      identityFile: string;
+      commands: string;
+    }[] = [];
     for (const server of backup.servers) {
       const key = `${server.name}\0${server.host}\0${server.port}\0${server.username}`;
       if (mode === "merge" && existingServerKeys.has(key)) continue;
       existingServerKeys.add(key);
+      serversToInsert.push(server);
+    }
+    if (serversToInsert.length > 0) {
       await client.query(
-        `INSERT INTO servers (name, host, port, username, identity_file, password, position, commands)
-         VALUES ($1, $2, $3, $4, $5, '', $6, $7)`,
+        `INSERT INTO servers (name, host, port, username, identity_file, position, commands)
+         SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::int[]),
+                unnest($4::text[]), unnest($5::text[]), unnest($6::int[]),
+                unnest($7::text[])`,
         [
-          server.name,
-          server.host,
-          server.port,
-          server.username,
-          server.identityFile,
-          nextServerPos++,
-          server.commands,
+          serversToInsert.map((server) => server.name),
+          serversToInsert.map((server) => server.host),
+          serversToInsert.map((server) => server.port),
+          serversToInsert.map((server) => server.username),
+          serversToInsert.map((server) => server.identityFile),
+          serversToInsert.map((_, index) => nextServerPos + index),
+          serversToInsert.map((server) => server.commands),
         ]
       );
-      importedServers++;
     }
+    const importedServers = serversToInsert.length;
 
     await client.query("COMMIT");
     res.json({ mode, importedLinks, importedServers });

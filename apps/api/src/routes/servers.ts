@@ -14,7 +14,7 @@ import {
   type ServerRunId,
 } from "../ids.js";
 import { logError } from "../logger.js";
-import { executeSshScript } from "../sshRunner.js";
+import { executeSshScript, type RunningSshHandle } from "../sshRunner.js";
 
 const router = Router();
 
@@ -81,6 +81,16 @@ let activeRun: {
   getOutput: () => string;
   abort: () => void;
 } | null = null;
+let runStarting = false;
+let abortOnStart = false;
+
+export function abortActiveRun(): void {
+  if (activeRun) {
+    activeRun.abort();
+  } else if (runStarting) {
+    abortOnStart = true;
+  }
+}
 
 function appendCappedOutput(current: string, chunk: string): string {
   const combined = current + chunk;
@@ -280,6 +290,19 @@ router.post("/test", async (req, res) => {
   });
 });
 
+router.get("/active-run", (_req, res) => {
+  if (!activeRun) {
+    res.json(null);
+    return;
+  }
+  res.json({
+    serverId: activeRun.serverId,
+    runId: activeRun.runId,
+    startedAt: activeRun.startedAt,
+    output: activeRun.getOutput(),
+  });
+});
+
 router.get("/:id/runs", async (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
@@ -474,10 +497,32 @@ router.post("/:id/run", async (req, res) => {
     res.status(400).json({ error: "Invalid server ID" });
     return;
   }
-  if (activeRun !== null) {
+  if (activeRun !== null || runStarting) {
     res.status(409).json({ error: "Another run is already in progress" });
     return;
   }
+  runStarting = true;
+  abortOnStart = false;
+  let reserved = true;
+
+  function releaseReservation() {
+    if (!reserved) return;
+    reserved = false;
+    runStarting = false;
+    abortOnStart = false;
+  }
+
+  let finished = false;
+  let capturedOutput = "";
+  let runHandle: RunningSshHandle | null = null;
+  let clientClosed = false;
+
+  function handleClientClose() {
+    if (finished || res.writableEnded) return;
+    clientClosed = true;
+    runHandle?.abort();
+  }
+  res.on("close", handleClientClose);
 
   let server: ServerRow | undefined;
   let runId: ServerRunId;
@@ -489,6 +534,7 @@ router.post("/:id/run", async (req, res) => {
     );
     server = result.rows[0];
     if (!server) {
+      releaseReservation();
       res.status(404).json({ error: "Server not found" });
       return;
     }
@@ -502,14 +548,28 @@ router.post("/:id/run", async (req, res) => {
     );
     const insertedRun = runInsert.rows[0];
     if (!insertedRun) {
+      releaseReservation();
       res.status(500).json({ error: "Failed to start server run" });
       return;
     }
     runId = insertedRun.id;
     startedAt = insertedRun.started_at;
   } catch (err) {
+    releaseReservation();
     logError("server_run_lookup_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to start server run" });
+    return;
+  }
+
+  if (clientClosed) {
+    releaseReservation();
+    finished = true;
+    await pool
+      .query(
+        "UPDATE server_runs SET status = 'stopped', exit_code = -1, output = '', finished_at = NOW() WHERE id = $1",
+        [runId]
+      )
+      .catch(() => {});
     return;
   }
 
@@ -518,9 +578,6 @@ router.post("/:id/run", async (req, res) => {
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders();
-
-  let finished = false;
-  let capturedOutput = "";
 
   function emit(event: object) {
     if (finished || res.writableEnded || res.destroyed) return;
@@ -536,6 +593,7 @@ router.post("/:id/run", async (req, res) => {
     try {
       savedPassword = decryptSecret(server.password);
     } catch (err) {
+      releaseReservation();
       const message =
         err instanceof Error
           ? `Could not decrypt saved password: ${err.message}`
@@ -572,6 +630,7 @@ router.post("/:id/run", async (req, res) => {
       emit({ type, data });
     },
   });
+  runHandle = handle;
 
   activeRun = {
     serverId: id,
@@ -580,6 +639,11 @@ router.post("/:id/run", async (req, res) => {
     getOutput: () => capturedOutput,
     abort: handle.abort,
   };
+  const shouldAbort = abortOnStart || clientClosed;
+  releaseReservation();
+  if (shouldAbort) {
+    handle.abort();
+  }
 
   const result = await handle.done;
   if (activeRun?.runId === runId) {
@@ -587,7 +651,9 @@ router.post("/:id/run", async (req, res) => {
   }
 
   if (result.aborted) {
-    const message = "Run stopped by user";
+    const message = clientClosed
+      ? "Run stopped because the client disconnected"
+      : "Run stopped by user";
     recordOutput(`\n${message}\n`);
     emit({ type: "error", message });
   } else if (result.timedOut) {

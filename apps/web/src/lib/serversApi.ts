@@ -224,9 +224,10 @@ export { runEventSchema, type RunEvent } from "@/lib/serverRunEvents";
 
 export async function runServer(
   id: ServerId,
-  onEvent: (event: RunEvent) => void
+  onEvent: (event: RunEvent) => void,
+  signal?: AbortSignal
 ): Promise<void> {
-  const res = await fetch(`/api/servers/${id}/run`, { method: "POST" });
+  const res = await fetch(`/api/servers/${id}/run`, { method: "POST", signal });
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, "Failed to start run"));
   }

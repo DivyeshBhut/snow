@@ -3,14 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import { initDb, pool } from "./db.js";
 import { logError, logInfo } from "./logger.js";
 import backupRouter from "./routes/backup.js";
 import linksRouter from "./routes/links.js";
-import serversRouter from "./routes/servers.js";
-
-dotenv.config();
+import serversRouter, { abortActiveRun } from "./routes/servers.js";
 
 const app = express();
 const port = Number(process.env.PORT || process.env.API_PORT) || 4000;
@@ -76,9 +73,41 @@ async function initDbWithRetry(attempts = 10, delayMs = 2000) {
 async function start() {
   await initDbWithRetry();
   const host = process.env.API_HOST || "127.0.0.1";
-  app.listen(port, host, () => {
+  const server = app.listen(port, host, () => {
     logInfo("server_started", { host, port });
   });
+
+  let shuttingDown = false;
+  function shutdown(signal: string) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logInfo("server_shutdown", { signal });
+    abortActiveRun();
+
+    const forceExit = setTimeout(() => {
+      logError("server_shutdown_timeout", new Error("Shutdown timed out"));
+      process.exit(1);
+    }, 10_000);
+    forceExit.unref();
+
+    server.close(async (err) => {
+      clearTimeout(forceExit);
+      try {
+        await pool.end();
+      } catch (poolErr) {
+        logError("db_pool_close_failed", poolErr);
+      }
+      if (err) {
+        logError("server_close_failed", err);
+        process.exit(1);
+      }
+      logInfo("server_stopped", { signal });
+      process.exit(0);
+    });
+  }
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 start().catch((err) => {

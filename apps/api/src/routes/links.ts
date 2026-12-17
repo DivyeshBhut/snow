@@ -181,22 +181,33 @@ router.patch("/categories", async (req, res) => {
   }
 
   const { from, to } = parsed.data;
+  if (from === to) {
+    res.status(204).send();
+    return;
+  }
+
+  const client = await pool.connect();
   try {
-    await pool.query(
+    await client.query("BEGIN");
+    await client.query(
       "UPDATE links SET category = $1 WHERE category = $2",
       [to, from]
     );
-    await pool.query(
+    await client.query(
       `INSERT INTO link_categories (name, position)
        SELECT $1, position FROM link_categories WHERE name = $2
        ON CONFLICT (name) DO NOTHING`,
       [to, from]
     );
-    await pool.query("DELETE FROM link_categories WHERE name = $1", [from]);
+    await client.query("DELETE FROM link_categories WHERE name = $1", [from]);
+    await client.query("COMMIT");
     res.status(204).send();
   } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
     logError("link_category_rename_failed", err, { from, to });
     res.status(500).json({ error: "Failed to rename category" });
+  } finally {
+    client.release();
   }
 });
 

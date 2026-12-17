@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { isActiveMenu, parseMenuHash } from "@/lib/menu";
 import { readStoredString, writeStoredValue } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
@@ -40,24 +41,14 @@ const PAGE_TITLES: Record<ActiveMenu, string> = {
   settings: "Settings",
 };
 
-function getInitialTheme(): Theme {
-  if (typeof window === "undefined") return "system";
-  const saved = localStorage.getItem("theme");
-  if (saved === "system" || saved === "dark" || saved === "light") return saved;
-  return "system";
+function isTheme(value: string | null): value is Theme {
+  return value === "system" || value === "dark" || value === "light";
 }
 
-function parseMenuHash(hash: string): ActiveMenu | null {
-  const raw = hash.replace(/^#/, "");
-  if (
-    raw === "links" ||
-    raw === "servers" ||
-    raw === "json-diff" ||
-    raw === "settings"
-  ) {
-    return raw;
-  }
-  return null;
+function getInitialTheme(): Theme {
+  if (typeof window === "undefined") return "system";
+  const saved = readStoredString("theme");
+  return isTheme(saved) ? saved : "system";
 }
 
 function getInitialMenu(): ActiveMenu {
@@ -65,15 +56,7 @@ function getInitialMenu(): ActiveMenu {
   const fromHash = parseMenuHash(window.location.hash);
   if (fromHash) return fromHash;
   const saved = readStoredString("utility.activeMenu");
-  if (
-    saved === "links" ||
-    saved === "servers" ||
-    saved === "json-diff" ||
-    saved === "settings"
-  ) {
-    return saved;
-  }
-  return "links";
+  return isActiveMenu(saved) ? saved : "links";
 }
 
 export function App() {
@@ -112,7 +95,7 @@ export function App() {
     }
 
     applyTheme();
-    localStorage.setItem("theme", theme);
+    writeStoredValue("theme", theme);
 
     if (theme !== "system") return;
     media.addEventListener("change", applyTheme);

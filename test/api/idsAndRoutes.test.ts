@@ -83,5 +83,9 @@ test("links and servers routes reject invalid IDs and schemas at the boundary", 
       method: "POST",
     });
     assert.equal(noActiveRun.status, 404);
+
+    const activeRun = await fetch(`${baseUrl}/api/servers/active-run`);
+    assert.equal(activeRun.status, 200);
+    assert.equal(await activeRun.json(), null);
   });
 });
