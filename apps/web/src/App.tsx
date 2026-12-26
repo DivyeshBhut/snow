@@ -162,9 +162,15 @@ export function App() {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteOpen((prev) => !prev);
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === "k") {
+          event.preventDefault();
+          setPaletteOpen((prev) => !prev);
+        } else if (key === "b") {
+          event.preventDefault();
+          setSidebarExpanded((prev) => !prev);
+        }
       }
     }
     window.addEventListener("keydown", handleShortcut);

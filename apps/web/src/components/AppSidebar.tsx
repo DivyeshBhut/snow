@@ -90,7 +90,7 @@ export function AppSidebar({
             )}
 
             {onToggleExpand && (
-              <RailTooltip label="Toggle sidebar" disabled={expanded}>
+              <RailTooltip label="Toggle sidebar (Ctrl+B)" disabled={expanded}>
                 <button
                   type="button"
                   onClick={onToggleExpand}
