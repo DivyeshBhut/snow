@@ -386,11 +386,15 @@ if (!gotLock) {
     }
   });
 
-  app.on("before-quit", () => {
+  app.on("before-quit", (event) => {
     isQuitting = true;
     if (apiHandle) {
-      void apiHandle.close();
+      const handle = apiHandle;
       apiHandle = null;
+      event.preventDefault();
+      void handle.close().finally(() => {
+        app.quit();
+      });
     }
   });
 }

@@ -3,7 +3,7 @@ import http from "node:http";
 import test from "node:test";
 import { strToU8, zipSync } from "../../apps/api/node_modules/fflate/esm/index.mjs";
 import express from "../../apps/api/node_modules/express/index.js";
-import { closeDb, initDb } from "../../apps/api/src/db.js";
+import { closeDb, getDb, initDb } from "../../apps/api/src/db.js";
 import fixturesRouter, {
   extractFixturesFromZip,
 } from "../../apps/api/src/routes/fixtures.js";
@@ -69,6 +69,10 @@ test("fixtures routes store profiles, extract zip fixtures, and compare against 
     });
     assert.equal(createRes.status, 201);
     const profile = (await createRes.json()) as { id: number };
+    const storedProfile = getDb()
+      .prepare("SELECT headers_json FROM fixture_profiles WHERE id = ?")
+      .get(profile.id) as { headers_json: string } | undefined;
+    assert.ok(storedProfile?.headers_json.startsWith("enc:v1:"));
 
     const zipBytes = zipSync({
       "TC_01_valid.txt": strToU8('{"ok":true,"id":"REQ-42"}'),

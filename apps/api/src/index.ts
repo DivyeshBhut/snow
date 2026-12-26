@@ -109,6 +109,7 @@ export async function startApiServer(
         }
         closed = true;
         abortActiveRun();
+        server.closeAllConnections?.();
         server.close((err) => {
           try {
             closeDb();

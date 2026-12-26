@@ -2,6 +2,7 @@ import path from "node:path";
 import { unzipSync, strFromU8 } from "fflate";
 import { Router } from "express";
 import { z } from "zod";
+import { decryptSecret, encryptSecret } from "../crypto.js";
 import {
   getDb,
   withTransaction,
@@ -48,11 +49,16 @@ const compareInputSchema = z.object({
 
 function parseHeadersJson(raw: string): Record<string, string> {
   try {
-    const parsed = headersRecordSchema.safeParse(JSON.parse(raw));
+    const decrypted = raw ? decryptSecret(raw) : "{}";
+    const parsed = headersRecordSchema.safeParse(JSON.parse(decrypted));
     return parsed.success ? parsed.data : {};
   } catch {
     return {};
   }
+}
+
+function serializeHeaders(headers: Record<string, string>): string {
+  return encryptSecret(JSON.stringify(headers));
 }
 
 function formatProfile(
@@ -157,7 +163,7 @@ router.post("/profiles", (req, res) => {
         name,
         method,
         urlTemplate,
-        JSON.stringify(headers),
+        serializeHeaders(headers),
         bodyTemplate
       ) as unknown as FixtureProfileRow | undefined;
 
@@ -201,7 +207,7 @@ router.put("/profiles/:id", (req, res) => {
         name,
         method,
         urlTemplate,
-        JSON.stringify(headers),
+        serializeHeaders(headers),
         bodyTemplate,
         id
       ) as unknown as FixtureProfileRow | undefined;
@@ -395,8 +401,9 @@ router.post("/compare", async (req, res) => {
     if (!hasContentType) {
       headers["Content-Type"] = "application/json";
     }
+    const jsonEscapedId = JSON.stringify(requestId).slice(1, -1);
     const rawBody = (profile.body_template || '{"requestId":"{{requestId}}"}')
-      .replaceAll("{{requestId}}", requestId);
+      .replaceAll("{{requestId}}", jsonEscapedId);
     init.body = rawBody;
   }
 
