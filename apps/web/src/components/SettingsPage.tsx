@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Download, Loader2, RotateCcw, Upload } from "lucide-react";
+import { Download, Loader2, LogOut, RotateCcw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import type { Theme } from "@/App";
+import type { MotionLevel, Theme, UiSize } from "@/App";
+import { FixtureProfilesSettings } from "@/components/FixtureProfilesSettings";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -20,6 +21,7 @@ import {
   importBackup,
   type BackupData,
 } from "@/lib/backupApi";
+import { apiUrl } from "@/lib/http";
 import { clearLayoutStorage } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +35,12 @@ type DatabaseStatus = "checking" | "connected" | "unavailable";
 interface SettingsPageProps {
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
+  motion: MotionLevel;
+  onMotionChange: (motion: MotionLevel) => void;
+  uiSize: UiSize;
+  onUiSizeChange: (size: UiSize) => void;
+  translucentSidebar: boolean;
+  onTranslucentSidebarChange: (enabled: boolean) => void;
 }
 
 const THEME_OPTIONS: { id: Theme; label: string }[] = [
@@ -41,20 +49,35 @@ const THEME_OPTIONS: { id: Theme; label: string }[] = [
   { id: "dark", label: "Dark" },
 ];
 
-function ThemeSegmentedControl({
+const MOTION_OPTIONS: { id: MotionLevel; label: string }[] = [
+  { id: "high", label: "Smooth" },
+  { id: "low", label: "Reduced" },
+];
+
+const UI_SIZE_OPTIONS: { id: UiSize; label: string }[] = [
+  { id: "compact", label: "Compact" },
+  { id: "default", label: "Default" },
+  { id: "large", label: "Large" },
+];
+
+function SegmentedControl<T extends string>({
+  label,
+  options,
   value,
   onChange,
 }: {
-  value: Theme;
-  onChange: (theme: Theme) => void;
+  label: string;
+  options: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
 }) {
   return (
     <div
       role="radiogroup"
-      aria-label="Theme appearance"
+      aria-label={label}
       className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border/70 bg-muted/60 p-0.5"
     >
-      {THEME_OPTIONS.map((option) => {
+      {options.map((option) => {
         const active = value === option.id;
         return (
           <button
@@ -75,6 +98,40 @@ function ThemeSegmentedControl({
         );
       })}
     </div>
+  );
+}
+
+function ToggleSwitch({
+  id,
+  label,
+  checked,
+  onCheckedChange,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      onClick={() => onCheckedChange(!checked)}
+      className={cn(
+        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        checked ? "bg-primary" : "bg-muted-foreground/30"
+      )}
+    >
+      <span
+        className={cn(
+          "pointer-events-none block size-4 rounded-full bg-background shadow-sm transition-transform",
+          checked ? "translate-x-4" : "translate-x-0.5"
+        )}
+      />
+    </button>
   );
 }
 
@@ -108,7 +165,46 @@ function DatabaseStatusBadge({ status }: { status: DatabaseStatus }) {
   );
 }
 
-export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
+export function SettingsPage({
+  theme,
+  onThemeChange,
+  motion,
+  onMotionChange,
+  uiSize,
+  onUiSizeChange,
+  translucentSidebar,
+  onTranslucentSidebarChange,
+}: SettingsPageProps) {
+  const desktopApi =
+    typeof window !== "undefined" ? window.desktopApi : undefined;
+  const [desktopPrefs, setDesktopPrefs] = useState({
+    closeToTray: true,
+    openAtLogin: false,
+  });
+
+  useEffect(() => {
+    if (!desktopApi) return;
+    let active = true;
+    void desktopApi.getDesktopPrefs().then((prefs) => {
+      if (active) setDesktopPrefs(prefs);
+    });
+    return () => {
+      active = false;
+    };
+  }, [desktopApi]);
+
+  async function updateDesktopPrefs(
+    patch: Partial<{ closeToTray: boolean; openAtLogin: boolean }>
+  ) {
+    if (!desktopApi) return;
+    setDesktopPrefs((prev) => ({ ...prev, ...patch }));
+    try {
+      const saved = await desktopApi.setDesktopPrefs(patch);
+      setDesktopPrefs(saved);
+    } catch {
+      toast.error("Failed to save desktop preferences");
+    }
+  }
   const [databaseStatus, setDatabaseStatus] =
     useState<DatabaseStatus>("checking");
   const [exporting, setExporting] = useState(false);
@@ -175,7 +271,7 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/health")
+    fetch(apiUrl("/api/health"))
       .then(async (res) => healthSchema.parse(await res.json()))
       .then((health) => {
         if (!cancelled) {
@@ -193,9 +289,10 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
   }, []);
 
   const endpointOrigin =
-    typeof window !== "undefined"
+    desktopApi?.apiBaseUrl ||
+    (typeof window !== "undefined"
       ? window.location.origin
-      : "http://localhost:4001";
+      : "http://127.0.0.1");
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -212,7 +309,7 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
         <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Workspace
         </h2>
-        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
               <div className="text-sm font-medium text-foreground">
@@ -222,8 +319,66 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
                 Choose system, light, or dark theme.
               </div>
             </div>
-            <ThemeSegmentedControl value={theme} onChange={onThemeChange} />
+            <SegmentedControl
+              label="Theme appearance"
+              options={THEME_OPTIONS}
+              value={theme}
+              onChange={onThemeChange}
+            />
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-foreground">
+                Animations
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Control UI transitions and motion effects.
+              </div>
+            </div>
+            <SegmentedControl
+              label="Motion level"
+              options={MOTION_OPTIONS}
+              value={motion}
+              onChange={onMotionChange}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-foreground">
+                UI Size
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Adjust overall interface density and scale.
+              </div>
+            </div>
+            <SegmentedControl
+              label="UI size"
+              options={UI_SIZE_OPTIONS}
+              value={uiSize}
+              onChange={onUiSizeChange}
+            />
+          </div>
+
+          {desktopApi && (
+            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  Translucent Sidebar
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Apply Windows Acrylic blur behind the navigation rail.
+                </div>
+              </div>
+              <ToggleSwitch
+                id="translucent-sidebar"
+                label="Translucent Sidebar"
+                checked={translucentSidebar}
+                onCheckedChange={onTranslucentSidebarChange}
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
@@ -251,11 +406,81 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
         </div>
       </section>
 
+      {desktopApi && (
+        <section className="space-y-2">
+          <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
+            Desktop
+          </h2>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  Close to system tray
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Keep Utility running in the tray when you close the window.
+                </div>
+              </div>
+              <ToggleSwitch
+                id="close-to-tray"
+                label="Close to system tray"
+                checked={desktopPrefs.closeToTray}
+                onCheckedChange={(checked) =>
+                  void updateDesktopPrefs({ closeToTray: checked })
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  Open at login
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Launch Utility automatically when you sign in.
+                </div>
+              </div>
+              <ToggleSwitch
+                id="open-at-login"
+                label="Open at login"
+                checked={desktopPrefs.openAtLogin}
+                onCheckedChange={(checked) =>
+                  void updateDesktopPrefs({ openAtLogin: checked })
+                }
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  Quit application
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Fully exit Utility and stop its background tray process.
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0 gap-1.5"
+                onClick={() => void desktopApi.quitApp()}
+              >
+                <LogOut className="size-3.5" />
+                Quit Utility
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <FixtureProfilesSettings />
+
       <section className="space-y-2">
         <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Backup &amp; Restore
         </h2>
-        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
             <div>
               <div className="text-sm font-medium text-foreground">
@@ -311,7 +536,7 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
         <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
           System
         </h2>
-        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card">
+        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <span className="text-sm font-medium text-foreground">
               Database status
@@ -327,7 +552,7 @@ export function SettingsPage({ theme, onThemeChange }: SettingsPageProps) {
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <span className="text-sm text-muted-foreground">Storage</span>
             <span className="font-mono text-xs text-foreground">
-              PostgreSQL · utility_db
+              SQLite · utility.db
             </span>
           </div>
         </div>

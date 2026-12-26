@@ -41,15 +41,15 @@ export function ServersSidebar({
   onServerReorderKey,
 }: ServersSidebarProps) {
   return (
-    <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 lg:w-72 lg:border-r lg:border-b-0">
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-5">
+    <aside className="flex shrink-0 flex-col border-b border-border/60 bg-muted/25 lg:w-72 lg:border-r lg:border-b-0">
+      <div className="app-drag flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-5">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+          <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
             Servers
           </span>
           <Badge
             variant="secondary"
-            className="size-[22px] p-0 text-[11px] tabular-nums"
+            className="size-[22px] rounded-full p-0 text-[11px] tabular-nums"
           >
             {servers.length}
           </Badge>
@@ -61,14 +61,14 @@ export function ServersSidebar({
             size="icon-sm"
             onClick={onAddServer}
             aria-label="Add server"
-            className="size-7 text-muted-foreground hover:text-foreground"
+            className="app-no-drag size-7 text-muted-foreground hover:text-foreground"
           >
             <Plus className="size-4" />
           </Button>
         </HoverTooltip>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto">
+      <div className="flex gap-1.5 overflow-x-auto p-2.5 lg:flex-1 lg:flex-col lg:overflow-y-auto">
         {servers.map((server) => {
           const isActive = activeServerId === server.id;
           const dropEdge =
@@ -83,9 +83,9 @@ export function ServersSidebar({
               onDrop={(event) => onServerDrop(event, server.id)}
               onDragEnd={onServerDragEnd}
               className={cn(
-                "group flex shrink-0 items-center gap-1 rounded-lg pl-1.5 transition-colors",
+                "group flex shrink-0 items-center gap-1 rounded-xl pl-1.5 transition-all",
                 isActive
-                  ? "bg-background shadow-2xs ring-1 ring-border/70"
+                  ? "bg-[#eef3fb] shadow-2xs ring-1 ring-[#9eb7e5]/75 dark:bg-[#9eb7e5]/15 dark:ring-[#9eb7e5]/45"
                   : "hover:bg-muted/60",
                 draggingServerId === server.id && "opacity-40",
                 dropEdge === "before" &&

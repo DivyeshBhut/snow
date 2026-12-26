@@ -1,0 +1,381 @@
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  shell,
+  Tray,
+} from "electron";
+import fsSync from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+interface StoredWindowState {
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+  isMaximized: boolean;
+}
+
+interface DesktopPrefs {
+  closeToTray: boolean;
+  openAtLogin: boolean;
+}
+
+interface ApiServerHandle {
+  port: number;
+  close: () => Promise<void>;
+}
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let apiHandle: ApiServerHandle | null = null;
+let apiBaseUrl = "";
+let saveBoundsTimer: NodeJS.Timeout | null = null;
+let desktopPrefs: DesktopPrefs = { closeToTray: true, openAtLogin: false };
+
+const TRAY_ICON_DATA_URL =
+  "data:image/svg+xml;base64," +
+  Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#16181c"/><circle cx="5" cy="5" r="2" fill="#ffffff"/><circle cx="11" cy="5" r="2" fill="#9eb7e5"/><circle cx="5" cy="11" r="2" fill="#9eb7e5"/><circle cx="11" cy="11" r="2" fill="#ffffff"/></svg>'
+  ).toString("base64");
+
+function getWindowStatePath(): string {
+  return path.join(app.getPath("userData"), "window-state.json");
+}
+
+function getDesktopPrefsPath(): string {
+  return path.join(app.getPath("userData"), "desktop-prefs.json");
+}
+
+function loadDesktopPrefs(): void {
+  try {
+    const raw = fsSync.readFileSync(getDesktopPrefsPath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<DesktopPrefs>;
+    desktopPrefs = {
+      closeToTray:
+        typeof parsed.closeToTray === "boolean" ? parsed.closeToTray : true,
+      openAtLogin:
+        typeof parsed.openAtLogin === "boolean" ? parsed.openAtLogin : false,
+    };
+  } catch {
+    // Missing or invalid prefs file: keep defaults
+  }
+}
+
+function saveDesktopPrefs(): void {
+  try {
+    fsSync.mkdirSync(app.getPath("userData"), { recursive: true });
+    fsSync.writeFileSync(
+      getDesktopPrefsPath(),
+      JSON.stringify(desktopPrefs, null, 2),
+      "utf8"
+    );
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+function loadWindowState(): StoredWindowState | null {
+  try {
+    const raw = fsSync.readFileSync(getWindowStatePath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<StoredWindowState>;
+    if (
+      typeof parsed.width !== "number" ||
+      typeof parsed.height !== "number" ||
+      parsed.width <= 0 ||
+      parsed.height <= 0
+    ) {
+      return null;
+    }
+    const isMaximized = Boolean(parsed.isMaximized);
+    if (typeof parsed.x !== "number" || typeof parsed.y !== "number") {
+      return { width: parsed.width, height: parsed.height, isMaximized };
+    }
+    const x = parsed.x;
+    const y = parsed.y;
+    const width = parsed.width;
+    const height = parsed.height;
+    const visible = screen.getAllDisplays().some((display) => {
+      const area = display.workArea;
+      const overlapWidth =
+        Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+      const overlapHeight =
+        Math.min(y + height, area.y + area.height) - Math.max(y, area.y);
+      return overlapWidth >= 80 && overlapHeight >= 40;
+    });
+    return {
+      width,
+      height,
+      ...(visible ? { x, y } : {}),
+      isMaximized,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveWindowStateNow(): void {
+  if (saveBoundsTimer) {
+    clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = null;
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const bounds = mainWindow.getNormalBounds();
+  const state: StoredWindowState = {
+    width: bounds.width,
+    height: bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    isMaximized: mainWindow.isMaximized(),
+  };
+  try {
+    fsSync.mkdirSync(app.getPath("userData"), { recursive: true });
+    fsSync.writeFileSync(
+      getWindowStatePath(),
+      JSON.stringify(state, null, 2),
+      "utf8"
+    );
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+function scheduleWindowStateSave(): void {
+  if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+  saveBoundsTimer = setTimeout(saveWindowStateNow, 300);
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  }
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray(): void {
+  if (tray) return;
+  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  tray = new Tray(icon);
+  tray.setToolTip("Utility");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open Utility", click: () => showMainWindow() },
+      { type: "separator" },
+      {
+        label: "Quit",
+        click: () => {
+          isQuitting = true;
+          saveWindowStateNow();
+          app.quit();
+        },
+      },
+    ])
+  );
+  tray.on("click", () => showMainWindow());
+  tray.on("double-click", () => showMainWindow());
+}
+
+async function startLocalApi(): Promise<void> {
+  const apiEntry = path.resolve(__dirname, "../apps/api/dist/index.js");
+  const importEsm = new Function(
+    "specifier",
+    "return import(specifier)"
+  ) as (specifier: string) => Promise<unknown>;
+  const mod = (await importEsm(pathToFileURL(apiEntry).href)) as {
+    startApiServer: (opts: {
+      host: string;
+      port: number;
+      dbPath: string;
+      encryptionKeyFile: string;
+    }) => Promise<ApiServerHandle>;
+  };
+
+  const userDataDir = app.getPath("userData");
+  fsSync.mkdirSync(userDataDir, { recursive: true });
+
+  apiHandle = await mod.startApiServer({
+    host: "127.0.0.1",
+    port: 0,
+    dbPath: path.join(userDataDir, "utility.db"),
+    encryptionKeyFile: path.join(userDataDir, ".encryption-key"),
+  });
+  apiBaseUrl = `http://127.0.0.1:${apiHandle.port}`;
+}
+
+function createWindow(): void {
+  const savedState = loadWindowState();
+  mainWindow = new BrowserWindow({
+    width: savedState?.width ?? 1280,
+    height: savedState?.height ?? 820,
+    minWidth: 920,
+    minHeight: 620,
+    ...(savedState?.x !== undefined && savedState.y !== undefined
+      ? { x: savedState.x, y: savedState.y }
+      : {}),
+    title: "Utility",
+    frame: false,
+    autoHideMenuBar: true,
+    backgroundColor: "#00000000",
+    ...(process.platform === "win32" ? { backgroundMaterial: "acrylic" } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  if (savedState?.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  mainWindow.on("resize", scheduleWindowStateSave);
+  mainWindow.on("move", scheduleWindowStateSave);
+  mainWindow.on("close", (event) => {
+    saveWindowStateNow();
+    if (!isQuitting && desktopPrefs.closeToTray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.on("preload-error", (_event, preloadPath, err) => {
+    console.error("Preload failed:", preloadPath, err);
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else if (!app.isPackaged) {
+    void mainWindow.loadURL("http://localhost:5173");
+  } else {
+    void mainWindow.loadFile(
+      path.resolve(__dirname, "../apps/web/dist/index.html")
+    );
+  }
+}
+
+ipcMain.on("api:get-base-url", (event) => {
+  event.returnValue = apiBaseUrl;
+});
+
+ipcMain.handle("window:minimize", () => {
+  mainWindow?.minimize();
+});
+
+ipcMain.handle("window:maximize-toggle", () => {
+  if (!mainWindow) return false;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
+  return mainWindow.isMaximized();
+});
+
+ipcMain.handle("window:close", () => {
+  mainWindow?.close();
+});
+
+ipcMain.handle("window:is-maximized", () => mainWindow?.isMaximized() ?? false);
+
+ipcMain.handle("window:set-translucent", (_event, rawEnabled: unknown) => {
+  const enabled = Boolean(rawEnabled);
+  if (!mainWindow) return { ok: false };
+  try {
+    if (process.platform === "win32") {
+      mainWindow.setBackgroundColor("#00000000");
+      mainWindow.setBackgroundMaterial(enabled ? "acrylic" : "none");
+    } else if (process.platform === "darwin") {
+      mainWindow.setVibrancy(enabled ? "sidebar" : null);
+    }
+  } catch {
+    // Platform or OS build may not support material changes
+  }
+  return { ok: true };
+});
+
+ipcMain.handle("settings:get-desktop-prefs", () => desktopPrefs);
+
+ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
+  if (rawPrefs && typeof rawPrefs === "object") {
+    const prefs = rawPrefs as Partial<DesktopPrefs>;
+    desktopPrefs = {
+      closeToTray:
+        typeof prefs.closeToTray === "boolean"
+          ? prefs.closeToTray
+          : desktopPrefs.closeToTray,
+      openAtLogin:
+        typeof prefs.openAtLogin === "boolean"
+          ? prefs.openAtLogin
+          : desktopPrefs.openAtLogin,
+    };
+  }
+  try {
+    app.setLoginItemSettings({ openAtLogin: desktopPrefs.openAtLogin });
+  } catch {
+    // Unsupported in unpackaged dev runs
+  }
+  saveDesktopPrefs();
+  return desktopPrefs;
+});
+
+ipcMain.handle("window:quit", () => {
+  isQuitting = true;
+  saveWindowStateNow();
+  app.quit();
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    showMainWindow();
+  });
+
+  void app.whenReady().then(async () => {
+    loadDesktopPrefs();
+    await startLocalApi();
+    createWindow();
+    createTray();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      } else {
+        showMainWindow();
+      }
+    });
+  });
+
+  app.on("window-all-closed", () => {
+    if (process.platform !== "darwin" && !desktopPrefs.closeToTray) {
+      app.quit();
+    }
+  });
+
+  app.on("before-quit", () => {
+    isQuitting = true;
+    if (apiHandle) {
+      void apiHandle.close();
+      apiHandle = null;
+    }
+  });
+}

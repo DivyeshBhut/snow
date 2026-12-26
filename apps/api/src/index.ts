@@ -1,116 +1,160 @@
 import fs from "node:fs";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
-import { initDb, pool } from "./db.js";
+import { closeDb, getDb, initDb } from "./db.js";
 import { logError, logInfo } from "./logger.js";
 import backupRouter from "./routes/backup.js";
+import fixturesRouter from "./routes/fixtures.js";
 import linksRouter from "./routes/links.js";
 import serversRouter, { abortActiveRun } from "./routes/servers.js";
 
-const app = express();
-const port = Number(process.env.PORT || process.env.API_PORT) || 4000;
-
-const allowedOrigins = (
-  process.env.CORS_ORIGIN ||
-  "http://localhost:5173,http://127.0.0.1:5173"
-)
-  .split(",")
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-
-app.use(cors({ origin: allowedOrigins.includes("*") ? true : allowedOrigins }));
-app.use(express.json({ limit: "1mb" }));
-
-app.get("/api/health", async (_req, res) => {
-  try {
-    await pool.query("SELECT 1");
-    res.json({ status: "ok", database: "connected" });
-  } catch {
-    res.status(503).json({ status: "error", database: "unavailable" });
-  }
-});
-
-app.use("/api/links", linksRouter);
-app.use("/api/servers", serversRouter);
-app.use("/api/backup", backupRouter);
-
-const shouldServeWeb =
-  process.env.NODE_ENV === "production" || process.env.SERVE_WEB === "true";
-
-if (shouldServeWeb) {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const webDistDir = process.env.WEB_DIST_DIR
-    ? path.resolve(process.env.WEB_DIST_DIR)
-    : path.resolve(currentDir, "../../web/dist");
-  const indexHtml = path.join(webDistDir, "index.html");
-
-  if (fs.existsSync(indexHtml)) {
-    app.use(express.static(webDistDir));
-    app.get("*", (req, res, next) => {
-      if (req.path.startsWith("/api")) {
-        next();
-        return;
-      }
-      res.sendFile(indexHtml);
-    });
-  }
+export interface StartApiServerOptions {
+  host?: string;
+  port?: number;
+  dbPath?: string;
+  encryptionKeyFile?: string;
+  serveWebDir?: string;
 }
 
-async function initDbWithRetry(attempts = 10, delayMs = 2000) {
-  for (let i = 1; i <= attempts; i += 1) {
+export interface ApiServerHandle {
+  port: number;
+  close: () => Promise<void>;
+}
+
+export async function startApiServer(
+  options: StartApiServerOptions = {}
+): Promise<ApiServerHandle> {
+  if (options.encryptionKeyFile) {
+    process.env.ENCRYPTION_KEY_FILE = options.encryptionKeyFile;
+  }
+
+  initDb(options.dbPath);
+
+  const app = express();
+  const allowedOrigins = (
+    process.env.CORS_ORIGIN ||
+    "http://localhost:5173,http://127.0.0.1:5173"
+  )
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        // Electron file:// windows send Origin: null or omit Origin
+        if (!origin || origin === "null" || allowedOrigins.includes("*")) {
+          callback(null, true);
+          return;
+        }
+        callback(null, allowedOrigins.includes(origin));
+      },
+    })
+  );
+  app.use(express.json({ limit: "30mb" }));
+
+  app.get("/api/health", (_req, res) => {
     try {
-      await initDb();
-      return;
-    } catch (err) {
-      if (i === attempts) throw err;
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      getDb().prepare("SELECT 1").get();
+      res.json({ status: "ok", database: "connected" });
+    } catch {
+      res.status(503).json({ status: "error", database: "unavailable" });
     }
-  }
-}
-
-async function start() {
-  await initDbWithRetry();
-  const host = process.env.API_HOST || "127.0.0.1";
-  const server = app.listen(port, host, () => {
-    logInfo("server_started", { host, port });
   });
 
-  let shuttingDown = false;
-  function shutdown(signal: string) {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logInfo("server_shutdown", { signal });
-    abortActiveRun();
+  app.use("/api/links", linksRouter);
+  app.use("/api/servers", serversRouter);
+  app.use("/api/backup", backupRouter);
+  app.use("/api/fixtures", fixturesRouter);
 
-    const forceExit = setTimeout(() => {
-      logError("server_shutdown_timeout", new Error("Shutdown timed out"));
-      process.exit(1);
-    }, 10_000);
-    forceExit.unref();
-
-    server.close(async (err) => {
-      clearTimeout(forceExit);
-      try {
-        await pool.end();
-      } catch (poolErr) {
-        logError("db_pool_close_failed", poolErr);
-      }
-      if (err) {
-        logError("server_close_failed", err);
-        process.exit(1);
-      }
-      logInfo("server_stopped", { signal });
-      process.exit(0);
-    });
+  if (options.serveWebDir) {
+    const indexHtml = path.join(options.serveWebDir, "index.html");
+    if (fs.existsSync(indexHtml)) {
+      app.use(express.static(options.serveWebDir));
+      app.get("*", (req, res, next) => {
+        if (req.path.startsWith("/api")) {
+          next();
+          return;
+        }
+        res.sendFile(indexHtml);
+      });
+    }
   }
 
-  process.once("SIGTERM", () => shutdown("SIGTERM"));
-  process.once("SIGINT", () => shutdown("SIGINT"));
+  const host = options.host ?? (process.env.API_HOST || "127.0.0.1");
+  const requestedPort =
+    options.port ?? (Number(process.env.PORT || process.env.API_PORT) || 4000);
+
+  const server = app.listen(requestedPort, host);
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+
+  const address = server.address() as AddressInfo | null;
+  const boundPort = address?.port ?? requestedPort;
+  logInfo("server_started", { host, port: boundPort });
+
+  let closed = false;
+  return {
+    port: boundPort,
+    close: () =>
+      new Promise<void>((resolve) => {
+        if (closed) {
+          resolve();
+          return;
+        }
+        closed = true;
+        abortActiveRun();
+        server.close((err) => {
+          try {
+            closeDb();
+          } catch (dbErr) {
+            logError("db_close_failed", dbErr);
+          }
+          if (err) {
+            logError("server_close_failed", err);
+          }
+          resolve();
+        });
+      }),
+  };
 }
 
-start().catch((err) => {
-  logError("server_start_failed", err);
-  process.exit(1);
-});
+const isEntryPoint =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isEntryPoint) {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const shouldServeWeb =
+    process.env.NODE_ENV === "production" || process.env.SERVE_WEB === "true";
+  const serveWebDir = shouldServeWeb
+    ? process.env.WEB_DIST_DIR
+      ? path.resolve(process.env.WEB_DIST_DIR)
+      : path.resolve(currentDir, "../../web/dist")
+    : undefined;
+
+  startApiServer({ serveWebDir })
+    .then((handle) => {
+      let shuttingDown = false;
+      const shutdown = (signal: string) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        logInfo("server_shutdown", { signal });
+        void handle.close().then(() => {
+          logInfo("server_stopped", { signal });
+          process.exit(0);
+        });
+      };
+      process.on("SIGINT", () => shutdown("SIGINT"));
+      process.on("SIGTERM", () => shutdown("SIGTERM"));
+    })
+    .catch((err) => {
+      logError("server_startup_failed", err);
+      process.exit(1);
+    });
+}

@@ -1,57 +1,41 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import {
-  migrations,
-  runMigrations,
-  type MigrationRunner,
-} from "../../apps/api/src/db.js";
+import { migrations, runMigrations } from "../../apps/api/src/db.js";
 
-function createFakeDb(applied: number[]) {
-  const queries: { text: string; values?: unknown[] }[] = [];
-  const db: MigrationRunner & { queries: typeof queries } = {
-    queries,
-    async query(text: string, values?: unknown[]) {
-      queries.push({ text, values });
-      if (text.includes("SELECT version FROM schema_migrations")) {
-        return { rows: applied.map((version) => ({ version })) };
-      }
-      if (text.includes("INSERT INTO schema_migrations")) {
-        applied.push(Number(values?.[0]));
-      }
-      return { rows: [] };
-    },
-  };
-  return db;
-}
+test("runMigrations applies every pending migration in version order on SQLite", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const ran = runMigrations(db);
+    assert.deepEqual(
+      ran,
+      [...migrations].map((m) => m.version).sort((a, b) => a - b)
+    );
 
-test("runMigrations applies every pending migration in version order", async () => {
-  const applied: number[] = [];
-  const db = createFakeDb(applied);
-
-  const ran = await runMigrations(db);
-
-  assert.deepEqual(
-    ran,
-    [...migrations].map((migration) => migration.version).sort((a, b) => a - b)
-  );
-  assert.deepEqual(applied, ran);
-  assert.ok(
-    db.queries.some((query) =>
-      query.text.includes("CREATE TABLE IF NOT EXISTS schema_migrations")
-    )
-  );
-  assert.ok(db.queries.some((query) => query.text === "COMMIT"));
+    const tables = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name ASC"
+      )
+      .all() as Array<{ name: string }>;
+    const tableNames = tables.map((t) => t.name);
+    assert.ok(tableNames.includes("links"));
+    assert.ok(tableNames.includes("link_categories"));
+    assert.ok(tableNames.includes("servers"));
+    assert.ok(tableNames.includes("server_runs"));
+    assert.ok(tableNames.includes("schema_migrations"));
+  } finally {
+    db.close();
+  }
 });
 
-test("runMigrations skips migrations already recorded in schema_migrations", async () => {
-  const applied = migrations.map((migration) => migration.version);
-  const db = createFakeDb(applied);
-
-  const ran = await runMigrations(db);
-
-  assert.deepEqual(ran, []);
-  assert.equal(
-    db.queries.filter((query) => query.text === "BEGIN").length,
-    0
-  );
+test("runMigrations skips migrations already recorded in schema_migrations", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const first = runMigrations(db);
+    assert.ok(first.length > 0);
+    const second = runMigrations(db);
+    assert.deepEqual(second, []);
+  } finally {
+    db.close();
+  }
 });

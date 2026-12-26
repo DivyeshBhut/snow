@@ -56,7 +56,7 @@ export function LinkListItem({
       onDrop={(event) => onDrop(event, link)}
       onDragEnd={onDragEnd}
       className={cn(
-        "group flex items-center gap-2.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-muted/40",
+        "group flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-muted/50",
         dragging && "opacity-40",
         dropHintEdge === "before" &&
           "shadow-[inset_0_2px_0_var(--primary)]",
@@ -88,7 +88,7 @@ export function LinkListItem({
           {showCategoryBadge && (
             <Badge
               variant="secondary"
-              className="shrink-0 text-[10px] font-normal"
+              className="shrink-0 rounded-md bg-sky-50 px-2 py-0 text-[10px] font-medium text-sky-700 dark:bg-sky-500/15 dark:text-sky-300"
             >
               {link.category}
             </Badge>

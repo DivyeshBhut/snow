@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { pool, type LinkRow } from "../db.js";
+import { getDb, withTransaction, type LinkRow } from "../db.js";
 import { parseLinkId } from "../ids.js";
 import { logError } from "../logger.js";
 
@@ -54,31 +54,33 @@ function formatLink(row: LinkRow) {
   };
 }
 
-router.get("/", async (_req, res) => {
+router.get("/", (_req, res) => {
   try {
-    const result = await pool.query<LinkRow>(
-      `SELECT ${SELECT_COLUMNS} FROM links ORDER BY pinned DESC, position ASC, id DESC`
-    );
-    res.json(result.rows.map(formatLink));
+    const rows = getDb()
+      .prepare(
+        `SELECT ${SELECT_COLUMNS} FROM links ORDER BY pinned DESC, position ASC, id DESC`
+      )
+      .all() as unknown as LinkRow[];
+    res.json(rows.map(formatLink));
   } catch (err) {
     logError("links_list_failed", err);
     res.status(500).json({ error: "Failed to fetch links" });
   }
 });
 
-router.get("/categories", async (_req, res) => {
+router.get("/categories", (_req, res) => {
   try {
-    const result = await pool.query<{ name: string }>(
-      "SELECT name FROM link_categories ORDER BY position ASC, name ASC"
-    );
-    res.json(result.rows.map((row) => row.name));
+    const rows = getDb()
+      .prepare("SELECT name FROM link_categories ORDER BY position ASC, name ASC")
+      .all() as Array<{ name: string }>;
+    res.json(rows.map((row) => row.name));
   } catch (err) {
     logError("link_categories_list_failed", err);
     res.status(500).json({ error: "Failed to fetch link categories" });
   }
 });
 
-router.post("/", async (req, res) => {
+router.post("/", (req, res) => {
   const parsed = linkInputSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -89,25 +91,28 @@ router.post("/", async (req, res) => {
 
   const { title, url, category, pinned } = parsed.data;
   try {
-    const result = await pool.query<LinkRow>(
-      `INSERT INTO links (title, url, category, pinned)
-       VALUES ($1, $2, $3, $4)
-       RETURNING ${SELECT_COLUMNS}`,
-      [title, url, category || "General", Boolean(pinned)]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `INSERT INTO links (title, url, category, pinned)
+         VALUES (?, ?, ?, ?)
+         RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(title, url, category || "General", pinned ? 1 : 0) as unknown as
+      | LinkRow
+      | undefined;
+
     if (!row) {
       res.status(500).json({ error: "Failed to save link" });
       return;
     }
     res.status(201).json(formatLink(row));
   } catch (err) {
-    logError("link_create_failed", err, { category });
+    logError("link_create_failed", err);
     res.status(500).json({ error: "Failed to save link" });
   }
 });
 
-router.patch("/reorder", async (req, res) => {
+router.patch("/reorder", (req, res) => {
   const parsed = reorderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -116,66 +121,59 @@ router.patch("/reorder", async (req, res) => {
     return;
   }
 
-  const ids = parsed.data.links.map((link) => link.id);
-  const categories = parsed.data.links.map((link) => link.category);
-  const positions = parsed.data.links.map((_, index) => index);
-
   try {
-    await pool.query(
-      `UPDATE links AS link
-       SET category = updates.category, position = updates.position
-       FROM (
-         SELECT unnest($1::int[]) AS id,
-                unnest($2::text[]) AS category,
-                unnest($3::int[]) AS position
-       ) AS updates
-       WHERE link.id = updates.id`,
-      [ids, categories, positions]
-    );
+    withTransaction((db) => {
+      const updateStmt = db.prepare(
+        "UPDATE links SET category = ?, position = ? WHERE id = ?"
+      );
+      for (let index = 0; index < parsed.data.links.length; index += 1) {
+        const item = parsed.data.links[index];
+        if (!item) continue;
+        updateStmt.run(item.category, index, item.id);
+      }
+    });
     res.status(204).send();
   } catch (err) {
-    logError("links_reorder_failed", err, { count: ids.length });
-    res.status(500).json({ error: "Failed to save link order" });
+    logError("links_reorder_failed", err);
+    res.status(500).json({ error: "Failed to reorder links" });
   }
 });
 
-router.patch("/categories/reorder", async (req, res) => {
+router.patch("/categories/reorder", (req, res) => {
   const parsed = categoryReorderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
-      error: parsed.error.issues[0]?.message || "Invalid category order payload",
+      error: parsed.error.issues[0]?.message || "Invalid category order",
     });
     return;
   }
 
-  const names = [...new Set(parsed.data.categories)];
-  const positions = names.map((_, index) => index);
-  const client = await pool.connect();
-
   try {
-    await client.query("BEGIN");
-    await client.query("DELETE FROM link_categories");
-    await client.query(
-      `INSERT INTO link_categories (name, position)
-       SELECT unnest($1::text[]), unnest($2::int[])`,
-      [names, positions]
-    );
-    await client.query("COMMIT");
+    const unique = [...new Set(parsed.data.categories)];
+    withTransaction((db) => {
+      db.exec("DELETE FROM link_categories");
+      const insertStmt = db.prepare(
+        "INSERT INTO link_categories (name, position) VALUES (?, ?)"
+      );
+      for (let index = 0; index < unique.length; index += 1) {
+        const name = unique[index];
+        if (name !== undefined) {
+          insertStmt.run(name, index);
+        }
+      }
+    });
     res.status(204).send();
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    logError("link_categories_reorder_failed", err, { count: names.length });
+    logError("link_categories_reorder_failed", err);
     res.status(500).json({ error: "Failed to save folder order" });
-  } finally {
-    client.release();
   }
 });
 
-router.patch("/categories", async (req, res) => {
+router.patch("/categories", (req, res) => {
   const parsed = categoryRenameSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
-      error: parsed.error.issues[0]?.message || "Invalid category payload",
+      error: parsed.error.issues[0]?.message || "Invalid category name",
     });
     return;
   }
@@ -186,32 +184,27 @@ router.patch("/categories", async (req, res) => {
     return;
   }
 
-  const client = await pool.connect();
   try {
-    await client.query("BEGIN");
-    await client.query(
-      "UPDATE links SET category = $1 WHERE category = $2",
-      [to, from]
-    );
-    await client.query(
-      `INSERT INTO link_categories (name, position)
-       SELECT $1, position FROM link_categories WHERE name = $2
-       ON CONFLICT (name) DO NOTHING`,
-      [to, from]
-    );
-    await client.query("DELETE FROM link_categories WHERE name = $1", [from]);
-    await client.query("COMMIT");
+    withTransaction((db) => {
+      db.prepare("UPDATE links SET category = ? WHERE category = ?").run(
+        to,
+        from
+      );
+      db.prepare(
+        `INSERT INTO link_categories (name, position)
+         SELECT ?, COALESCE((SELECT position FROM link_categories WHERE name = ?), 0)
+         ON CONFLICT (name) DO NOTHING`
+      ).run(to, from);
+      db.prepare("DELETE FROM link_categories WHERE name = ?").run(from);
+    });
     res.status(204).send();
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
     logError("link_category_rename_failed", err, { from, to });
     res.status(500).json({ error: "Failed to rename category" });
-  } finally {
-    client.release();
   }
 });
 
-router.put("/:id", async (req, res) => {
+router.put("/:id", (req, res) => {
   const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
@@ -226,16 +219,19 @@ router.put("/:id", async (req, res) => {
     return;
   }
 
-  const { title, url, category, pinned } = parsed.data;
+  const { title, url, category } = parsed.data;
   try {
-    const result = await pool.query<LinkRow>(
-      `UPDATE links
-       SET title = $1, url = $2, category = $3, pinned = COALESCE($4, pinned)
-       WHERE id = $5
-       RETURNING ${SELECT_COLUMNS}`,
-      [title, url, category || "General", pinned ?? null, id]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `UPDATE links
+         SET title = ?, url = ?, category = ?
+         WHERE id = ?
+         RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(title, url, category || "General", id) as unknown as
+      | LinkRow
+      | undefined;
+
     if (!row) {
       res.status(404).json({ error: "Link not found" });
       return;
@@ -247,7 +243,7 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-router.patch("/:id/pin", async (req, res) => {
+router.patch("/:id/pin", (req, res) => {
   const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
@@ -261,11 +257,12 @@ router.patch("/:id/pin", async (req, res) => {
   }
 
   try {
-    const result = await pool.query<LinkRow>(
-      `UPDATE links SET pinned = $1 WHERE id = $2 RETURNING ${SELECT_COLUMNS}`,
-      [parsed.data.pinned, id]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `UPDATE links SET pinned = ? WHERE id = ? RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(parsed.data.pinned ? 1 : 0, id) as unknown as LinkRow | undefined;
+
     if (!row) {
       res.status(404).json({ error: "Link not found" });
       return;
@@ -277,7 +274,7 @@ router.patch("/:id/pin", async (req, res) => {
   }
 });
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", (req, res) => {
   const id = parseLinkId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid link ID" });
@@ -285,8 +282,10 @@ router.delete("/:id", async (req, res) => {
   }
 
   try {
-    const result = await pool.query("DELETE FROM links WHERE id = $1", [id]);
-    if (result.rowCount === 0) {
+    const result = getDb()
+      .prepare("DELETE FROM links WHERE id = ?")
+      .run(id);
+    if (result.changes === 0) {
       res.status(404).json({ error: "Link not found" });
       return;
     }

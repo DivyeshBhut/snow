@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { JsonDiffFixtureBar } from "@/components/JsonDiffFixtureBar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { HoverTooltip } from "@/components/ui/tooltip";
@@ -1016,6 +1017,15 @@ export function JsonDiffPage({ headerActionsContainer }: JsonDiffPageProps) {
           Edit
         </Button>
       )}
+      <JsonDiffFixtureBar
+        onCompared={({ expectedText, actualText, fileName }) => {
+          setOriginal(expectedText);
+          setModified(actualText);
+          setCollapsedSide(null);
+          toast.info(`Loaded ${fileName}`);
+          void comparePair(expectedText, actualText);
+        }}
+      />
       <Button
         type="button"
         size="sm"

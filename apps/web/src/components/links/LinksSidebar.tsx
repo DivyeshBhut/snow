@@ -53,24 +53,24 @@ export function LinksSidebar({
   onFolderReorderKey,
 }: LinksSidebarProps) {
   return (
-    <aside className="flex shrink-0 flex-col border-b border-border/70 bg-muted/20 lg:w-64 lg:border-r lg:border-b-0">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/60 px-4">
-        <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+    <aside className="flex shrink-0 flex-col border-b border-border/60 bg-muted/25 lg:w-64 lg:border-r lg:border-b-0">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-border/60 px-4">
+        <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
           Folders
         </span>
       </div>
 
       <nav
         aria-label="Link folders"
-        className="flex gap-1 overflow-x-auto p-2 lg:flex-1 lg:flex-col lg:overflow-y-auto"
+        className="flex gap-1.5 overflow-x-auto p-2.5 lg:flex-1 lg:flex-col lg:overflow-y-auto"
       >
         <button
           type="button"
           onClick={() => onSelectFolder(ALL_FOLDERS)}
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+            "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition-all",
             activeFolder === ALL_FOLDERS
-              ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/70"
+              ? "bg-[#eef3fb] font-medium text-foreground ring-1 ring-[#9eb7e5]/75 dark:bg-[#9eb7e5]/15 dark:ring-[#9eb7e5]/45"
               : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           )}
         >
@@ -91,9 +91,9 @@ export function LinksSidebar({
             type="button"
             onClick={() => onSelectFolder(PINNED_FOLDER)}
             className={cn(
-              "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+              "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm transition-all",
               activeFolder === PINNED_FOLDER
-                ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/70"
+                ? "bg-[#eef3fb] font-medium text-foreground ring-1 ring-[#9eb7e5]/75 dark:bg-[#9eb7e5]/15 dark:ring-[#9eb7e5]/45"
                 : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
             )}
           >

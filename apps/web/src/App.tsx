@@ -1,12 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { Menu } from "lucide-react";
 import { AppSidebar, type ActiveMenu } from "@/components/AppSidebar";
 import { CommandPalette } from "@/components/CommandPalette";
+import { WindowControls } from "@/components/WindowControls";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import {
-  SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isActiveMenu, parseMenuHash } from "@/lib/menu";
@@ -33,6 +31,8 @@ const SettingsPage = lazy(() =>
 );
 
 export type Theme = "system" | "light" | "dark";
+export type MotionLevel = "low" | "high";
+export type UiSize = "compact" | "default" | "large";
 
 const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
@@ -45,10 +45,36 @@ function isTheme(value: string | null): value is Theme {
   return value === "system" || value === "dark" || value === "light";
 }
 
+function isMotionLevel(value: string | null): value is MotionLevel {
+  return value === "low" || value === "high";
+}
+
+function isUiSize(value: string | null): value is UiSize {
+  return value === "compact" || value === "default" || value === "large";
+}
+
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "system";
   const saved = readStoredString("theme");
   return isTheme(saved) ? saved : "system";
+}
+
+function getInitialMotion(): MotionLevel {
+  if (typeof window === "undefined") return "high";
+  const saved = readStoredString("utility.motion");
+  return isMotionLevel(saved) ? saved : "high";
+}
+
+function getInitialUiSize(): UiSize {
+  if (typeof window === "undefined") return "default";
+  const saved = readStoredString("utility.uiSize");
+  return isUiSize(saved) ? saved : "default";
+}
+
+function getInitialTranslucentSidebar(): boolean {
+  if (typeof window === "undefined") return true;
+  const saved = readStoredString("utility.translucentSidebar");
+  return saved === null ? true : saved === "true";
 }
 
 function getInitialMenu(): ActiveMenu {
@@ -61,10 +87,23 @@ function getInitialMenu(): ActiveMenu {
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [motion, setMotion] = useState<MotionLevel>(getInitialMotion);
+  const [uiSize, setUiSize] = useState<UiSize>(getInitialUiSize);
+  const [translucentSidebar, setTranslucentSidebar] = useState<boolean>(
+    getInitialTranslucentSidebar
+  );
   const [activeMenu, setActiveMenu] = useState<ActiveMenu>(getInitialMenu);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(
+    () => readStoredString("utility.sidebar.expanded") === "true"
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [headerActionsEl, setHeaderActionsEl] =
     useState<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    writeStoredValue("utility.sidebar.expanded", String(sidebarExpanded));
+  }, [sidebarExpanded]);
 
   useEffect(() => {
     writeStoredValue("utility.activeMenu", activeMenu);
@@ -103,6 +142,25 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.dataset.motion = motion;
+    writeStoredValue("utility.motion", motion);
+  }, [motion]);
+
+  useEffect(() => {
+    document.documentElement.dataset.uiSize = uiSize;
+    writeStoredValue("utility.uiSize", uiSize);
+  }, [uiSize]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      "translucent-sidebar",
+      translucentSidebar
+    );
+    writeStoredValue("utility.translucentSidebar", String(translucentSidebar));
+    void window.desktopApi?.setTranslucentSidebar(translucentSidebar);
+  }, [translucentSidebar]);
+
+  useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -115,21 +173,38 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <SidebarProvider>
-        <AppSidebar activeMenu={activeMenu} onSelectMenu={setActiveMenu} />
-        <SidebarInset className="h-svh overflow-hidden bg-background md:peer-data-[variant=inset]:m-0 md:peer-data-[variant=inset]:mt-2 md:peer-data-[variant=inset]:h-[calc(100svh-0.5rem)] md:peer-data-[variant=inset]:rounded-none md:peer-data-[variant=inset]:rounded-tl-[20px] md:peer-data-[variant=inset]:border-t md:peer-data-[variant=inset]:border-l md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-none md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-0">
+      <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0">
+        <AppSidebar
+          activeMenu={activeMenu}
+          onSelectMenu={setActiveMenu}
+          expanded={sidebarExpanded}
+          onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
+          mobileOpen={mobileNavOpen}
+          onMobileOpenChange={setMobileNavOpen}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:ring-1 md:ring-black/5 dark:md:ring-white/10">
           <header
             className={cn(
-              "flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/70 bg-background px-6",
+              "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",
               activeMenu === "servers" && "md:hidden"
             )}
           >
-            <div className="flex h-full min-w-0 flex-1 items-center gap-2">
-              <SidebarTrigger className="-ml-2 md:hidden" />
-              <Separator orientation="vertical" className="mr-2 h-4 md:hidden" />
+            <div className="flex h-full min-w-0 flex-1 items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open navigation"
+                className="app-no-drag -ml-2 size-8 md:hidden"
+              >
+                <Menu className="size-4" />
+              </Button>
+              <Separator orientation="vertical" className="mr-1 h-4 md:hidden" />
               <nav
                 aria-label="Breadcrumb"
-                className="flex items-center gap-1.5 text-sm leading-none font-medium"
+                className="flex items-center gap-2 text-base leading-none font-semibold tracking-tight"
               >
                 <span className="text-foreground">
                   {PAGE_TITLES[activeMenu]}
@@ -137,11 +212,12 @@ export function App() {
               </nav>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="app-no-drag flex shrink-0 items-center gap-2">
               <div
                 ref={setHeaderActionsEl}
                 className="flex items-center gap-2 empty:hidden"
               />
+              <WindowControls />
             </div>
           </header>
 
@@ -169,12 +245,21 @@ export function App() {
               ) : activeMenu === "json-diff" ? (
                 <JsonDiffPage headerActionsContainer={headerActionsEl} />
               ) : (
-                <SettingsPage theme={theme} onThemeChange={setTheme} />
+                <SettingsPage
+                  theme={theme}
+                  onThemeChange={setTheme}
+                  motion={motion}
+                  onMotionChange={setMotion}
+                  uiSize={uiSize}
+                  onUiSizeChange={setUiSize}
+                  translucentSidebar={translucentSidebar}
+                  onTranslucentSidebarChange={setTranslucentSidebar}
+                />
               )}
             </Suspense>
           </main>
-        </SidebarInset>
-      </SidebarProvider>
+        </div>
+      </div>
       <Toaster theme={theme} position="top-center" />
       <CommandPalette
         open={paletteOpen}

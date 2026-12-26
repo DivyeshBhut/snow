@@ -83,9 +83,9 @@ export function ServerOutputPanel({
   return (
     <div
       className={cn(
-        "flex flex-col bg-zinc-950 text-zinc-100",
+        "flex flex-col bg-[#16181c] text-zinc-100",
         collapsed
-          ? "shrink-0 border-t border-border/70"
+          ? "shrink-0 border-t border-border/60"
           : "min-h-52 flex-1 lg:min-h-0"
       )}
     >

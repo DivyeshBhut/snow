@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HoverTooltip } from "@/components/ui/tooltip";
+import { WindowControls } from "@/components/WindowControls";
 import type { Server } from "@/lib/serversApi";
 import { getRunBadgePresentation, type DisplayedRun } from "./serverRunUtils";
 
@@ -68,12 +69,15 @@ export function ServerDetailHeader({
   onToggleCommandsCollapse,
 }: ServerDetailHeaderProps) {
   return (
-    <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background px-5">
+    <div className="app-drag flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-5">
       <div className="flex min-w-0 items-center gap-2.5">
         <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
         <h2 className="truncate text-sm font-semibold text-foreground">
           {server.name}
         </h2>
+        <span className="hidden truncate rounded-full bg-muted/70 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-flex">
+          {server.username}@{server.host}:{server.port}
+        </span>
         {displayedRun &&
           displayedRun.status !== "running" &&
           (() => {
@@ -82,7 +86,7 @@ export function ServerDetailHeader({
           })()}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="app-no-drag flex shrink-0 items-center gap-1.5">
         {commandsDirty && !isRunning && (
           <Button
             type="button"
@@ -181,6 +185,9 @@ export function ServerDetailHeader({
             <PanelTop className="size-3.5" />
           </Button>
         </HoverTooltip>
+        <div className="hidden md:flex">
+          <WindowControls />
+        </div>
       </div>
     </div>
   );

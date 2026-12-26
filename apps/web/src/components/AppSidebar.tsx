@@ -1,16 +1,13 @@
-import { FileJson, Link2, Server, Settings, Wrench } from "lucide-react";
+import type { ReactElement } from "react";
+import { FileJson, Link2, PanelLeft, Server, Settings } from "lucide-react";
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { HoverTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export type ActiveMenu = "links" | "servers" | "json-diff" | "settings";
@@ -18,95 +15,217 @@ export type ActiveMenu = "links" | "servers" | "json-diff" | "settings";
 interface AppSidebarProps {
   activeMenu: ActiveMenu;
   onSelectMenu: (menu: ActiveMenu) => void;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  mobileOpen?: boolean;
+  onMobileOpenChange?: (open: boolean) => void;
 }
 
-export function AppSidebar({ activeMenu, onSelectMenu }: AppSidebarProps) {
-  const activePillClass =
-    "data-[active=true]:bg-sidebar-accent bg-sidebar-accent font-medium text-sidebar-foreground hover:bg-sidebar-accent";
+const TOP_ITEMS: ReadonlyArray<{
+  id: ActiveMenu;
+  label: string;
+  icon: typeof Link2;
+}> = [
+  { id: "links", label: "Links", icon: Link2 },
+  { id: "servers", label: "Servers", icon: Server },
+  { id: "json-diff", label: "JSON Diff", icon: FileJson },
+];
 
-  const baseRowClass =
-    "h-10 gap-3 rounded-[10px] px-3 text-[14px] leading-[20px] font-normal text-sidebar-foreground/90 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground [&>svg]:size-[17px] [&>svg]:stroke-[1.65]";
+function RailTooltip({
+  label,
+  disabled,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  children: ReactElement;
+}) {
+  if (disabled) return children;
+  return (
+    <HoverTooltip label={label} side="right">
+      {children}
+    </HoverTooltip>
+  );
+}
 
-  const topItems: { id: ActiveMenu; label: string; icon: typeof Link2 }[] = [
-    { id: "links", label: "Links", icon: Link2 },
-    { id: "servers", label: "Servers", icon: Server },
-    { id: "json-diff", label: "JSON Diff", icon: FileJson },
-  ];
+export function AppSidebar({
+  activeMenu,
+  onSelectMenu,
+  expanded = false,
+  onToggleExpand,
+  mobileOpen = false,
+  onMobileOpenChange,
+}: AppSidebarProps) {
+  function selectMobile(menu: ActiveMenu) {
+    onSelectMenu(menu);
+    onMobileOpenChange?.(false);
+  }
 
   return (
-    <Sidebar variant="inset" collapsible="icon">
-      <SidebarHeader className="flex h-14 flex-row items-center px-3 py-0 md:mt-2 group-data-[collapsible=icon]:justify-start group-data-[collapsible=icon]:px-3">
-        <div className="flex w-full items-center justify-between gap-2 rounded-lg px-1.5 group-data-[collapsible=icon]:w-auto group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
-          <div className="flex min-w-0 items-center gap-2.5 group-data-[collapsible=icon]:hidden">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground shadow-2xs">
-              <Wrench className="size-3.5" />
-            </div>
-            <span className="truncate text-[14px] font-semibold tracking-tight text-sidebar-foreground">
-              Utility
-            </span>
+    <>
+      {/* Desktop Obsidian Rail (collapsible / expandable) */}
+      <aside
+        aria-label="Primary navigation"
+        className={cn(
+          "hidden shrink-0 flex-col justify-between bg-transparent py-5 select-none transition-[width] duration-200 md:flex",
+          expanded ? "w-52 px-3" : "w-16 items-center"
+        )}
+      >
+        <div
+          className={cn(
+            "flex flex-col gap-6",
+            expanded ? "w-full" : "items-center"
+          )}
+        >
+          <div
+            className={cn(
+              "flex h-10 w-full items-center",
+              expanded ? "justify-between px-2" : "justify-center"
+            )}
+          >
+            {expanded && (
+              <span className="truncate text-sm font-semibold tracking-tight text-white">
+                Utility
+              </span>
+            )}
+
+            {onToggleExpand && (
+              <RailTooltip label="Toggle sidebar" disabled={expanded}>
+                <button
+                  type="button"
+                  onClick={onToggleExpand}
+                  aria-label="Toggle sidebar"
+                  aria-expanded={expanded}
+                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/10 hover:text-zinc-100"
+                >
+                  <PanelLeft className="size-4" />
+                </button>
+              </RailTooltip>
+            )}
           </div>
-          <SidebarTrigger className="size-8 shrink-0 text-sidebar-foreground/70 hover:text-sidebar-foreground" />
+
+          <nav
+            className={cn(
+              "flex flex-col gap-2",
+              expanded ? "w-full" : "items-center"
+            )}
+          >
+            {TOP_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeMenu === item.id;
+              return (
+                <RailTooltip key={item.id} label={item.label} disabled={expanded}>
+                  <button
+                    type="button"
+                    aria-label={item.label}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => onSelectMenu(item.id)}
+                    className={cn(
+                      "flex h-10 cursor-pointer items-center rounded-xl transition-all",
+                      expanded ? "w-full gap-3 px-3 text-sm font-medium" : "w-10 justify-center",
+                      isActive
+                        ? "bg-[#9eb7e5] text-[#16181c] shadow-sm"
+                        : "text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+                    )}
+                  >
+                    <Icon className="size-[18px] shrink-0 stroke-[1.8]" />
+                    {expanded && <span className="truncate">{item.label}</span>}
+                  </button>
+                </RailTooltip>
+              );
+            })}
+          </nav>
         </div>
-      </SidebarHeader>
 
-      <SidebarContent className="px-2.5 py-2">
-        <SidebarGroup className="p-0.5">
-          <SidebarGroupContent>
-            <SidebarMenu className="gap-1">
-              {topItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeMenu === item.id;
-                return (
-                  <SidebarMenuItem key={item.id}>
-                    <SidebarMenuButton
-                      isActive={isActive}
-                      tooltip={item.label}
-                      onClick={() => onSelectMenu(item.id)}
-                      className={cn(baseRowClass, isActive && activePillClass)}
-                    >
-                      <Icon
-                        className={cn(
-                          "size-[17px]",
-                          isActive
-                            ? "text-sidebar-foreground"
-                            : "text-sidebar-foreground/75"
-                        )}
-                      />
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-
-      <SidebarFooter className="border-t border-sidebar-border/80 px-2.5 py-2.5">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={activeMenu === "settings"}
-              tooltip="Settings"
+        <div
+          className={cn(
+            "flex flex-col gap-2",
+            expanded ? "w-full border-t border-white/10 pt-3" : "items-center"
+          )}
+        >
+          <RailTooltip label="Settings" disabled={expanded}>
+            <button
+              type="button"
+              aria-label="Settings"
+              aria-current={activeMenu === "settings" ? "page" : undefined}
               onClick={() => onSelectMenu("settings")}
               className={cn(
-                baseRowClass,
-                activeMenu === "settings" && activePillClass
+                "flex h-9 cursor-pointer items-center rounded-xl transition-colors",
+                expanded ? "w-full gap-3 px-3 text-sm font-medium" : "w-9 justify-center",
+                activeMenu === "settings"
+                  ? "bg-[#9eb7e5] text-[#16181c] shadow-sm"
+                  : "text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
               )}
             >
-              <Settings
-                className={cn(
-                  "size-[17px]",
-                  activeMenu === "settings"
-                    ? "text-sidebar-foreground"
-                    : "text-sidebar-foreground/75"
-                )}
-              />
+              <Settings className="size-[17px] shrink-0 stroke-[1.8]" />
+              {expanded && <span className="truncate">Settings</span>}
+            </button>
+          </RailTooltip>
+        </div>
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
+        <SheetContent
+          side="left"
+          className="w-64 border-white/10 bg-[#16181c] p-4 text-zinc-100"
+        >
+          <SheetHeader className="sr-only">
+            <SheetTitle>Navigation</SheetTitle>
+            <SheetDescription>Switch between workspace tools</SheetDescription>
+          </SheetHeader>
+          <div className="mb-6 flex items-center gap-3 px-2 pt-1">
+            <div className="grid grid-cols-2 gap-1">
+              <span className="size-2 rounded-full bg-white" />
+              <span className="size-2 rounded-full bg-[#9eb7e5]" />
+              <span className="size-2 rounded-full bg-[#9eb7e5]" />
+              <span className="size-2 rounded-full bg-white" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-white">
+              Personal Utility
+            </span>
+          </div>
+
+          <nav className="flex flex-col gap-1.5">
+            {TOP_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeMenu === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => selectMobile(item.id)}
+                  className={cn(
+                    "flex h-10 cursor-pointer items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors",
+                    isActive
+                      ? "bg-[#9eb7e5] text-[#16181c]"
+                      : "text-zinc-300 hover:bg-white/10 hover:text-white"
+                  )}
+                >
+                  <Icon className="size-4" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-auto border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={() => selectMobile("settings")}
+              className={cn(
+                "flex h-10 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors",
+                activeMenu === "settings"
+                  ? "bg-[#9eb7e5] text-[#16181c]"
+                  : "text-zinc-300 hover:bg-white/10 hover:text-white"
+              )}
+            >
+              <Settings className="size-4" />
               <span>Settings</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
+            </button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }

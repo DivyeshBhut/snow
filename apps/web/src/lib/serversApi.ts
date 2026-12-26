@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  apiUrl,
   readApiErrorMessage,
   requestJson,
   requestVoid,
@@ -227,7 +228,10 @@ export async function runServer(
   onEvent: (event: RunEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const res = await fetch(`/api/servers/${id}/run`, { method: "POST", signal });
+  const res = await fetch(apiUrl(`/api/servers/${id}/run`), {
+    method: "POST",
+    signal,
+  });
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, "Failed to start run"));
   }

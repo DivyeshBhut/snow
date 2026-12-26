@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export function apiUrl(url: string): string {
+  if (!url.startsWith("/")) return url;
+  const base =
+    typeof window !== "undefined" ? window.desktopApi?.apiBaseUrl : undefined;
+  return base ? `${base}${url}` : url;
+}
+
 const apiErrorBodySchema = z.object({
   error: z.string().optional(),
 });
@@ -33,7 +40,7 @@ export async function requestJson<T>({
   init,
   fallbackError,
 }: RequestJsonOptions<T>): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(apiUrl(url), init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));
   }
@@ -52,7 +59,7 @@ export async function requestVoid({
   init,
   fallbackError,
 }: RequestVoidOptions): Promise<void> {
-  const res = await fetch(url, init);
+  const res = await fetch(apiUrl(url), init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));
   }

@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { WindowControls } from "@/components/WindowControls";
 import { ServerCommandsEditor } from "@/components/servers/ServerCommandsEditor";
 import { ServerDetailHeader } from "@/components/servers/ServerDetailHeader";
 import { ServerFormDialog } from "@/components/servers/ServerFormDialog";
@@ -52,31 +53,47 @@ export function ServersPage() {
   return (
     <div className="flex min-h-full flex-col lg:h-full">
       {data.loading ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-          Loading servers...
+        <div className="flex flex-1 flex-col">
+          <div className="app-drag hidden h-14 shrink-0 items-center justify-between border-b border-border/60 bg-background px-6 md:flex">
+            <span className="text-base font-semibold tracking-tight text-foreground">
+              Servers
+            </span>
+            <WindowControls />
+          </div>
+          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+            Loading servers...
+          </div>
         </div>
       ) : data.servers.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-            <ServerIcon className="size-5" />
+        <div className="flex flex-1 flex-col">
+          <div className="app-drag hidden h-14 shrink-0 items-center justify-between border-b border-border/60 bg-background px-6 md:flex">
+            <span className="text-base font-semibold tracking-tight text-foreground">
+              Servers
+            </span>
+            <WindowControls />
           </div>
-          <div>
-            <p className="text-sm font-medium text-foreground">
-              No servers saved yet
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Add a server and the commands to run on it.
-            </p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <ServerIcon className="size-5" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-foreground">
+                No servers saved yet
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Add a server and the commands to run on it.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5"
+              onClick={data.openAddDialog}
+            >
+              <Plus className="size-3.5" />
+              Add server
+            </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            className="gap-1.5"
-            onClick={data.openAddDialog}
-          >
-            <Plus className="size-3.5" />
-            Add server
-          </Button>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">

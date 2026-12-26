@@ -1,6 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
-import { pool, type LinkRow, type ServerRow } from "../db.js";
+import {
+  getDb,
+  withTransaction,
+  type LinkRow,
+  type ServerRow,
+} from "../db.js";
 import { logError } from "../logger.js";
 
 const router = Router();
@@ -8,33 +13,27 @@ const router = Router();
 const backupLinkSchema = z.object({
   title: z.string().trim().min(1).max(120),
   url: z.string().trim().url().max(2000),
-  category: z.string().trim().max(40).default("General"),
+  category: z.string().trim().max(40).optional().default("General"),
   pinned: z.boolean().optional().default(false),
 });
 
 const backupServerSchema = z.object({
-  name: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(100),
   host: z
     .string()
     .trim()
     .min(1)
     .max(255)
-    .regex(/^[A-Za-z0-9._:[\]-]+$/),
-  port: z.coerce.number().int().min(1).max(65535).default(22),
+    .regex(/^[A-Za-z0-9._:-]+$/, "Invalid host"),
+  port: z.number().int().min(1).max(65535).optional().default(22),
   username: z
     .string()
     .trim()
     .min(1)
     .max(64)
-    .regex(/^[A-Za-z0-9._-]+$/),
-  identityFile: z
-    .string()
-    .trim()
-    .max(500)
-    .regex(/^[^\r\n]*$/)
-    .optional()
-    .default(""),
-  commands: z.string().trim().min(1).max(100_000),
+    .regex(/^[A-Za-z0-9._-]+$/, "Invalid username"),
+  identityFile: z.string().trim().max(500).optional().default(""),
+  commands: z.string().trim().min(1).max(20000),
 });
 
 export const importSchema = z.object({
@@ -47,31 +46,39 @@ export const importSchema = z.object({
   }),
 });
 
-router.get("/", async (_req, res) => {
+router.get("/", (_req, res) => {
   try {
-    const [categoriesRes, linksRes, serversRes] = await Promise.all([
-      pool.query<{ name: string }>(
-        "SELECT name FROM link_categories ORDER BY position ASC, name ASC"
-      ),
-      pool.query<Pick<LinkRow, "title" | "url" | "category" | "pinned">>(
+    const db = getDb();
+    const categories = db
+      .prepare("SELECT name FROM link_categories ORDER BY position ASC, name ASC")
+      .all() as Array<{ name: string }>;
+    const links = db
+      .prepare(
         "SELECT title, url, category, pinned FROM links ORDER BY pinned DESC, position ASC, id DESC"
-      ),
-      pool.query<
-        Pick<
-          ServerRow,
-          "name" | "host" | "port" | "username" | "identity_file" | "commands"
-        >
-      >(
+      )
+      .all() as Array<Pick<LinkRow, "title" | "url" | "category" | "pinned">>;
+    const servers = db
+      .prepare(
         "SELECT name, host, port, username, identity_file, commands FROM servers ORDER BY position ASC, id ASC"
-      ),
-    ]);
+      )
+      .all() as Array<
+      Pick<
+        ServerRow,
+        "name" | "host" | "port" | "username" | "identity_file" | "commands"
+      >
+    >;
 
     res.json({
       version: 1,
       exportedAt: new Date().toISOString(),
-      linkCategories: categoriesRes.rows.map((r) => r.name),
-      links: linksRes.rows,
-      servers: serversRes.rows.map((s) => ({
+      linkCategories: categories.map((r) => r.name),
+      links: links.map((l) => ({
+        title: l.title,
+        url: l.url,
+        category: l.category,
+        pinned: Boolean(l.pinned),
+      })),
+      servers: servers.map((s) => ({
         name: s.name,
         host: s.host,
         port: s.port,
@@ -86,7 +93,7 @@ router.get("/", async (_req, res) => {
   }
 });
 
-router.post("/import", async (req, res) => {
+router.post("/import", (req, res) => {
   const parsed = importSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -96,153 +103,159 @@ router.post("/import", async (req, res) => {
   }
 
   const { mode, backup } = parsed.data;
-  const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
+    const result = withTransaction((db) => {
+      if (mode === "replace") {
+        db.exec("DELETE FROM links; DELETE FROM link_categories; DELETE FROM servers;");
+      }
 
-    if (mode === "replace") {
-      await client.query("DELETE FROM links");
-      await client.query("DELETE FROM link_categories");
-      await client.query("DELETE FROM servers");
-    }
+      const categorySet = new Set<string>();
+      for (const cat of backup.linkCategories ?? []) {
+        categorySet.add(cat.trim() || "General");
+      }
+      for (const link of backup.links) {
+        categorySet.add(link.category.trim() || "General");
+      }
 
-    const categorySet = new Set<string>();
-    for (const cat of backup.linkCategories ?? []) {
-      categorySet.add(cat.trim() || "General");
-    }
-    for (const link of backup.links) {
-      categorySet.add(link.category.trim() || "General");
-    }
+      const categories = [...categorySet];
+      let nextCatPos = 0;
+      if (mode === "merge") {
+        const row = db
+          .prepare(
+            "SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM link_categories"
+          )
+          .get() as { next_pos: number } | undefined;
+        nextCatPos = row?.next_pos ?? 0;
+      }
+      if (categories.length > 0) {
+        const insertCat = db.prepare(
+          "INSERT INTO link_categories (name, position) VALUES (?, ?) ON CONFLICT (name) DO NOTHING"
+        );
+        for (let index = 0; index < categories.length; index += 1) {
+          const name = categories[index];
+          if (name !== undefined) {
+            insertCat.run(name, nextCatPos + index);
+          }
+        }
+      }
 
-    const categories = [...categorySet];
-    let nextCatPos = 0;
-    if (mode === "merge") {
-      const catPosRes = await client.query<{ next_pos: number }>(
-        "SELECT COALESCE(MAX(position) + 1, 0)::int AS next_pos FROM link_categories"
-      );
-      nextCatPos = catPosRes.rows[0]?.next_pos ?? 0;
-    }
-    if (categories.length > 0) {
-      await client.query(
-        `INSERT INTO link_categories (name, position)
-         SELECT unnest($1::text[]), unnest($2::int[])
-         ON CONFLICT (name) DO NOTHING`,
-        [categories, categories.map((_, index) => nextCatPos + index)]
-      );
-    }
+      const existingLinkKeys = new Set<string>();
+      let nextLinkPos = 0;
+      if (mode === "merge") {
+        const existingLinks = db
+          .prepare("SELECT url, category FROM links")
+          .all() as Array<{ url: string; category: string }>;
+        for (const row of existingLinks) {
+          existingLinkKeys.add(`${row.category}\0${row.url}`);
+        }
+        const posRow = db
+          .prepare("SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM links")
+          .get() as { next_pos: number } | undefined;
+        nextLinkPos = posRow?.next_pos ?? 0;
+      }
 
-    const existingLinkKeys = new Set<string>();
-    let nextLinkPos = 0;
-    if (mode === "merge") {
-      const existingLinks = await client.query<{
+      const linksToInsert: Array<{
+        title: string;
         url: string;
         category: string;
-      }>("SELECT url, category FROM links");
-      for (const row of existingLinks.rows) {
-        existingLinkKeys.add(`${row.category}\0${row.url}`);
+        pinned: boolean;
+      }> = [];
+      for (const link of backup.links) {
+        const category = link.category.trim() || "General";
+        const key = `${category}\0${link.url}`;
+        if (mode === "merge" && existingLinkKeys.has(key)) continue;
+        existingLinkKeys.add(key);
+        linksToInsert.push({
+          title: link.title,
+          url: link.url,
+          category,
+          pinned: Boolean(link.pinned),
+        });
       }
-      const posRes = await client.query<{ next_pos: number }>(
-        "SELECT COALESCE(MAX(position) + 1, 0)::int AS next_pos FROM links"
-      );
-      nextLinkPos = posRes.rows[0]?.next_pos ?? 0;
-    }
+      if (linksToInsert.length > 0) {
+        const insertLink = db.prepare(
+          "INSERT INTO links (title, url, category, pinned, position) VALUES (?, ?, ?, ?, ?)"
+        );
+        for (let index = 0; index < linksToInsert.length; index += 1) {
+          const link = linksToInsert[index];
+          if (!link) continue;
+          insertLink.run(
+            link.title,
+            link.url,
+            link.category,
+            link.pinned ? 1 : 0,
+            nextLinkPos + index
+          );
+        }
+      }
 
-    const linksToInsert: {
-      title: string;
-      url: string;
-      category: string;
-      pinned: boolean;
-    }[] = [];
-    for (const link of backup.links) {
-      const category = link.category.trim() || "General";
-      const key = `${category}\0${link.url}`;
-      if (mode === "merge" && existingLinkKeys.has(key)) continue;
-      existingLinkKeys.add(key);
-      linksToInsert.push({
-        title: link.title,
-        url: link.url,
-        category,
-        pinned: Boolean(link.pinned),
-      });
-    }
-    if (linksToInsert.length > 0) {
-      await client.query(
-        `INSERT INTO links (title, url, category, pinned, position)
-         SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::text[]),
-                unnest($4::boolean[]), unnest($5::int[])`,
-        [
-          linksToInsert.map((link) => link.title),
-          linksToInsert.map((link) => link.url),
-          linksToInsert.map((link) => link.category),
-          linksToInsert.map((link) => link.pinned),
-          linksToInsert.map((_, index) => nextLinkPos + index),
-        ]
-      );
-    }
-    const importedLinks = linksToInsert.length;
+      const existingServerKeys = new Set<string>();
+      let nextServerPos = 0;
+      if (mode === "merge") {
+        const existingServers = db
+          .prepare("SELECT name, host, port, username FROM servers")
+          .all() as Array<{
+          name: string;
+          host: string;
+          port: number;
+          username: string;
+        }>;
+        for (const row of existingServers) {
+          existingServerKeys.add(
+            `${row.name}\0${row.host}\0${row.port}\0${row.username}`
+          );
+        }
+        const posRow = db
+          .prepare("SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM servers")
+          .get() as { next_pos: number } | undefined;
+        nextServerPos = posRow?.next_pos ?? 0;
+      }
 
-    const existingServerKeys = new Set<string>();
-    let nextServerPos = 0;
-    if (mode === "merge") {
-      const existingServers = await client.query<{
+      const serversToInsert: Array<{
         name: string;
         host: string;
         port: number;
         username: string;
-      }>("SELECT name, host, port, username FROM servers");
-      for (const row of existingServers.rows) {
-        existingServerKeys.add(
-          `${row.name}\0${row.host}\0${row.port}\0${row.username}`
-        );
+        identityFile: string;
+        commands: string;
+      }> = [];
+      for (const server of backup.servers) {
+        const key = `${server.name}\0${server.host}\0${server.port}\0${server.username}`;
+        if (mode === "merge" && existingServerKeys.has(key)) continue;
+        existingServerKeys.add(key);
+        serversToInsert.push(server);
       }
-      const posRes = await client.query<{ next_pos: number }>(
-        "SELECT COALESCE(MAX(position) + 1, 0)::int AS next_pos FROM servers"
-      );
-      nextServerPos = posRes.rows[0]?.next_pos ?? 0;
-    }
+      if (serversToInsert.length > 0) {
+        const insertServer = db.prepare(
+          "INSERT INTO servers (name, host, port, username, identity_file, position, commands) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        );
+        for (let index = 0; index < serversToInsert.length; index += 1) {
+          const server = serversToInsert[index];
+          if (!server) continue;
+          insertServer.run(
+            server.name,
+            server.host,
+            server.port,
+            server.username,
+            server.identityFile,
+            nextServerPos + index,
+            server.commands
+          );
+        }
+      }
 
-    const serversToInsert: {
-      name: string;
-      host: string;
-      port: number;
-      username: string;
-      identityFile: string;
-      commands: string;
-    }[] = [];
-    for (const server of backup.servers) {
-      const key = `${server.name}\0${server.host}\0${server.port}\0${server.username}`;
-      if (mode === "merge" && existingServerKeys.has(key)) continue;
-      existingServerKeys.add(key);
-      serversToInsert.push(server);
-    }
-    if (serversToInsert.length > 0) {
-      await client.query(
-        `INSERT INTO servers (name, host, port, username, identity_file, position, commands)
-         SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::int[]),
-                unnest($4::text[]), unnest($5::text[]), unnest($6::int[]),
-                unnest($7::text[])`,
-        [
-          serversToInsert.map((server) => server.name),
-          serversToInsert.map((server) => server.host),
-          serversToInsert.map((server) => server.port),
-          serversToInsert.map((server) => server.username),
-          serversToInsert.map((server) => server.identityFile),
-          serversToInsert.map((_, index) => nextServerPos + index),
-          serversToInsert.map((server) => server.commands),
-        ]
-      );
-    }
-    const importedServers = serversToInsert.length;
+      return {
+        mode,
+        importedLinks: linksToInsert.length,
+        importedServers: serversToInsert.length,
+      };
+    });
 
-    await client.query("COMMIT");
-    res.json({ mode, importedLinks, importedServers });
+    res.json(result);
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
     logError("backup_import_failed", err, { mode });
     res.status(500).json({ error: "Failed to import backup" });
-  } finally {
-    client.release();
   }
 });
 

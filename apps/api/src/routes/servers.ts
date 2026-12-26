@@ -6,7 +6,7 @@ import {
   resolveNextPassword,
   toPasswordChange,
 } from "../crypto.js";
-import { pool, type ServerRow, type ServerRunRow } from "../db.js";
+import { getDb, withTransaction, type ServerRow, type ServerRunRow } from "../db.js";
 import {
   parseServerId,
   parseServerRunId,
@@ -129,19 +129,21 @@ function formatServer(row: ServerSummaryRow) {
   };
 }
 
-router.get("/", async (_req, res) => {
+router.get("/", (_req, res) => {
   try {
-    const result = await pool.query<ServerSummaryRow>(
-      `SELECT ${SELECT_COLUMNS} FROM servers ORDER BY position ASC, id ASC`
-    );
-    res.json(result.rows.map(formatServer));
+    const rows = getDb()
+      .prepare(
+        `SELECT ${SELECT_COLUMNS} FROM servers ORDER BY position ASC, id ASC`
+      )
+      .all() as unknown as ServerSummaryRow[];
+    res.json(rows.map(formatServer));
   } catch (err) {
     logError("servers_list_failed", err);
     res.status(500).json({ error: "Failed to fetch servers" });
   }
 });
 
-router.post("/", async (req, res) => {
+router.post("/", (req, res) => {
   const parsed = serverInputSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -154,13 +156,21 @@ router.post("/", async (req, res) => {
     parsed.data;
   const savedPassword = password ? encryptSecret(password) : "";
   try {
-    const result = await pool.query<ServerSummaryRow>(
-      `INSERT INTO servers (name, host, port, username, identity_file, password, position, commands)
-       VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT MAX(position) + 1 FROM servers), 0), $7)
-       RETURNING ${SELECT_COLUMNS}`,
-      [name, host, port, username, identityFile, savedPassword, commands]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `INSERT INTO servers (name, host, port, username, identity_file, password, position, commands)
+         VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(position) + 1 FROM servers), 0), ?)
+         RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(
+        name,
+        host,
+        port,
+        username,
+        identityFile,
+        savedPassword,
+        commands
+      ) as unknown as ServerSummaryRow | undefined;
     if (!row) {
       res.status(500).json({ error: "Failed to save server" });
       return;
@@ -172,7 +182,7 @@ router.post("/", async (req, res) => {
   }
 });
 
-router.patch("/reorder", async (req, res) => {
+router.patch("/reorder", (req, res) => {
   const parsed = reorderSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -182,29 +192,23 @@ router.patch("/reorder", async (req, res) => {
   }
 
   const ids = [...new Set(parsed.data.ids)];
-  const positions = ids.map((_, index) => index);
-  const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
-    await client.query(
-      `UPDATE servers AS server
-       SET position = updates.position
-       FROM (
-         SELECT unnest($1::int[]) AS id,
-                unnest($2::int[]) AS position
-       ) AS updates
-       WHERE server.id = updates.id`,
-      [ids, positions]
-    );
-    await client.query("COMMIT");
+    withTransaction((db) => {
+      const updateStmt = db.prepare(
+        "UPDATE servers SET position = ? WHERE id = ?"
+      );
+      for (let index = 0; index < ids.length; index += 1) {
+        const id = ids[index];
+        if (id !== undefined) {
+          updateStmt.run(index, id);
+        }
+      }
+    });
     res.status(204).send();
   } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
     logError("servers_reorder_failed", err, { count: ids.length });
     res.status(500).json({ error: "Failed to save server order" });
-  } finally {
-    client.release();
   }
 });
 
@@ -223,11 +227,10 @@ router.post("/test", async (req, res) => {
   let resolvedPassword = password || undefined;
   if (!resolvedPassword && serverId && !clearPassword) {
     try {
-      const result = await pool.query<{ password: string }>(
-        "SELECT password FROM servers WHERE id = $1",
-        [serverId]
-      );
-      const encrypted = result.rows[0]?.password;
+      const row = getDb()
+        .prepare("SELECT password FROM servers WHERE id = ?")
+        .get(serverId) as { password: string } | undefined;
+      const encrypted = row?.password;
       if (encrypted) {
         resolvedPassword = decryptSecret(encrypted);
       }
@@ -303,7 +306,7 @@ router.get("/active-run", (_req, res) => {
   });
 });
 
-router.get("/:id/runs", async (req, res) => {
+router.get("/:id/runs", (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
@@ -311,26 +314,27 @@ router.get("/:id/runs", async (req, res) => {
   }
 
   try {
-    const result = await pool.query<
+    const rows = getDb()
+      .prepare(
+        `SELECT id, server_id, status, exit_code,
+                CASE WHEN ROW_NUMBER() OVER (ORDER BY id DESC) = 1 THEN output ELSE NULL END AS output,
+                started_at, finished_at
+         FROM server_runs
+         WHERE server_id = ?
+         ORDER BY id DESC
+         LIMIT ?`
+      )
+      .all(id, MAX_RUN_HISTORY) as unknown as Array<
       Omit<ServerRunRow, "output"> & { output: string | null }
-    >(
-      `SELECT id, server_id, status, exit_code,
-              CASE WHEN ROW_NUMBER() OVER (ORDER BY id DESC) = 1 THEN output ELSE NULL END AS output,
-              started_at, finished_at
-       FROM server_runs
-       WHERE server_id = $1
-       ORDER BY id DESC
-       LIMIT $2`,
-      [id, MAX_RUN_HISTORY]
-    );
-    res.json(result.rows.map(formatServerRun));
+    >;
+    res.json(rows.map(formatServerRun));
   } catch (err) {
     logError("server_runs_list_failed", err, { serverId: id });
     res.status(500).json({ error: "Failed to load run history" });
   }
 });
 
-router.get("/:id/runs/:runId", async (req, res) => {
+router.get("/:id/runs/:runId", (req, res) => {
   const id = parseServerId(req.params.id);
   const runId = parseServerRunId(req.params.runId);
   if (!id || !runId) {
@@ -339,13 +343,13 @@ router.get("/:id/runs/:runId", async (req, res) => {
   }
 
   try {
-    const result = await pool.query<ServerRunRow>(
-      `SELECT id, server_id, status, exit_code, output, started_at, finished_at
-       FROM server_runs
-       WHERE id = $1 AND server_id = $2`,
-      [runId, id]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `SELECT id, server_id, status, exit_code, output, started_at, finished_at
+         FROM server_runs
+         WHERE id = ? AND server_id = ?`
+      )
+      .get(runId, id) as unknown as ServerRunRow | undefined;
     if (!row) {
       res.status(404).json({ error: "Run not found" });
       return;
@@ -357,7 +361,7 @@ router.get("/:id/runs/:runId", async (req, res) => {
   }
 });
 
-router.delete("/:id/runs", async (req, res) => {
+router.delete("/:id/runs", (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
@@ -369,7 +373,7 @@ router.delete("/:id/runs", async (req, res) => {
   }
 
   try {
-    await pool.query("DELETE FROM server_runs WHERE server_id = $1", [id]);
+    getDb().prepare("DELETE FROM server_runs WHERE server_id = ?").run(id);
     res.status(204).send();
   } catch (err) {
     logError("server_runs_clear_failed", err, { serverId: id });
@@ -392,7 +396,7 @@ router.post("/:id/stop", (req, res) => {
   res.json({ status: "stopping", runId: activeRun.runId });
 });
 
-router.post("/:id/duplicate", async (req, res) => {
+router.post("/:id/duplicate", (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
@@ -400,16 +404,16 @@ router.post("/:id/duplicate", async (req, res) => {
   }
 
   try {
-    const result = await pool.query<ServerSummaryRow>(
-      `INSERT INTO servers (name, host, port, username, identity_file, password, position, commands)
-       SELECT LEFT(name || ' (Copy)', 80), host, port, username, identity_file, password,
-              COALESCE((SELECT MAX(position) + 1 FROM servers), 0), commands
-       FROM servers
-       WHERE id = $1
-       RETURNING ${SELECT_COLUMNS}`,
-      [id]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `INSERT INTO servers (name, host, port, username, identity_file, password, position, commands)
+         SELECT substr(name || ' (Copy)', 1, 80), host, port, username, identity_file, password,
+                COALESCE((SELECT MAX(position) + 1 FROM servers), 0), commands
+         FROM servers
+         WHERE id = ?
+         RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(id) as unknown as ServerSummaryRow | undefined;
     if (!row) {
       res.status(404).json({ error: "Server not found" });
       return;
@@ -421,7 +425,7 @@ router.post("/:id/duplicate", async (req, res) => {
   }
 });
 
-router.put("/:id", async (req, res) => {
+router.put("/:id", (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
@@ -451,15 +455,24 @@ router.put("/:id", async (req, res) => {
   );
 
   try {
-    const result = await pool.query<ServerSummaryRow>(
-      `UPDATE servers
-       SET name = $1, host = $2, port = $3, username = $4,
-           identity_file = $5, password = COALESCE($6, password), commands = $7
-       WHERE id = $8
-       RETURNING ${SELECT_COLUMNS}`,
-      [name, host, port, username, identityFile, nextPassword, commands, id]
-    );
-    const row = result.rows[0];
+    const row = getDb()
+      .prepare(
+        `UPDATE servers
+         SET name = ?, host = ?, port = ?, username = ?,
+             identity_file = ?, password = COALESCE(?, password), commands = ?
+         WHERE id = ?
+         RETURNING ${SELECT_COLUMNS}`
+      )
+      .get(
+        name,
+        host,
+        port,
+        username,
+        identityFile,
+        nextPassword,
+        commands,
+        id
+      ) as unknown as ServerSummaryRow | undefined;
     if (!row) {
       res.status(404).json({ error: "Server not found" });
       return;
@@ -471,7 +484,7 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", (req, res) => {
   const id = parseServerId(req.params.id);
   if (!id) {
     res.status(400).json({ error: "Invalid server ID" });
@@ -479,8 +492,10 @@ router.delete("/:id", async (req, res) => {
   }
 
   try {
-    const result = await pool.query("DELETE FROM servers WHERE id = $1", [id]);
-    if (result.rowCount === 0) {
+    const result = getDb()
+      .prepare("DELETE FROM servers WHERE id = ?")
+      .run(id);
+    if (result.changes === 0) {
       res.status(404).json({ error: "Server not found" });
       return;
     }
@@ -528,25 +543,23 @@ router.post("/:id/run", async (req, res) => {
   let runId: ServerRunId;
   let startedAt: string;
   try {
-    const result = await pool.query<ServerRow>(
-      "SELECT id, name, host, port, username, identity_file, password, position, commands, created_at FROM servers WHERE id = $1",
-      [id]
-    );
-    server = result.rows[0];
+    const db = getDb();
+    server = db
+      .prepare(
+        "SELECT id, name, host, port, username, identity_file, password, position, commands, created_at FROM servers WHERE id = ?"
+      )
+      .get(id) as unknown as ServerRow | undefined;
     if (!server) {
       releaseReservation();
       res.status(404).json({ error: "Server not found" });
       return;
     }
 
-    const runInsert = await pool.query<{
-      id: ServerRunId;
-      started_at: string;
-    }>(
-      "INSERT INTO server_runs (server_id, status, output) VALUES ($1, 'running', '') RETURNING id, started_at",
-      [id]
-    );
-    const insertedRun = runInsert.rows[0];
+    const insertedRun = db
+      .prepare(
+        "INSERT INTO server_runs (server_id, status, output) VALUES (?, 'running', '') RETURNING id, started_at"
+      )
+      .get(id) as { id: ServerRunId; started_at: string } | undefined;
     if (!insertedRun) {
       releaseReservation();
       res.status(500).json({ error: "Failed to start server run" });
@@ -564,12 +577,15 @@ router.post("/:id/run", async (req, res) => {
   if (clientClosed) {
     releaseReservation();
     finished = true;
-    await pool
-      .query(
-        "UPDATE server_runs SET status = 'stopped', exit_code = -1, output = '', finished_at = NOW() WHERE id = $1",
-        [runId]
-      )
-      .catch(() => {});
+    try {
+      getDb()
+        .prepare(
+          "UPDATE server_runs SET status = 'stopped', exit_code = -1, output = '', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
+        )
+        .run(runId);
+    } catch {
+      // ignore cleanup error
+    }
     return;
   }
 
@@ -603,12 +619,15 @@ router.post("/:id/run", async (req, res) => {
       emit({ type: "exit", code: -1, signal: null });
       finished = true;
       res.end();
-      await pool
-        .query(
-          "UPDATE server_runs SET status = 'failed', exit_code = -1, output = $1, finished_at = NOW() WHERE id = $2",
-          [capturedOutput, runId]
-        )
-        .catch(() => {});
+      try {
+        getDb()
+          .prepare(
+            "UPDATE server_runs SET status = 'failed', exit_code = -1, output = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
+          )
+          .run(capturedOutput, runId);
+      } catch {
+        // ignore cleanup error
+      }
       return;
     }
   }
@@ -677,23 +696,22 @@ router.post("/:id/run", async (req, res) => {
   res.end();
 
   try {
-    await pool.query(
+    const db = getDb();
+    db.prepare(
       `UPDATE server_runs
-       SET status = $1, exit_code = $2, output = $3, finished_at = NOW()
-       WHERE id = $4`,
-      [finalStatus, finalCode, capturedOutput, runId]
-    );
-    await pool.query(
+       SET status = ?, exit_code = ?, output = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`
+    ).run(finalStatus, finalCode, capturedOutput, runId);
+    db.prepare(
       `DELETE FROM server_runs
-       WHERE server_id = $1
+       WHERE server_id = ?
          AND id NOT IN (
            SELECT id FROM server_runs
-           WHERE server_id = $1
+           WHERE server_id = ?
            ORDER BY id DESC
-           LIMIT $2
-         )`,
-      [id, MAX_RUN_HISTORY]
-    );
+           LIMIT ?
+         )`
+    ).run(id, id, MAX_RUN_HISTORY);
   } catch (err) {
     logError("server_run_save_failed", err, { serverId: id, runId });
   }
