@@ -213,7 +213,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
           />
 
           <section className="flex min-w-0 flex-1 flex-col bg-background">
-            <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-5">
+            <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-muted/25 px-5">
               <div className="flex min-w-0 items-center gap-2">
                 <h2 className="truncate text-sm font-medium text-foreground">
                   {activeFolder === ALL_FOLDERS

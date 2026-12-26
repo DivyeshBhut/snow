@@ -160,9 +160,22 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
+function getWindowIconPath(): string | null {
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, "icon.png")]
+    : [path.resolve(__dirname, "../resources/icon.png")];
+  for (const candidate of candidates) {
+    if (fsSync.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 function createTray(): void {
   if (tray) return;
-  const icon = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+  const iconPath = getWindowIconPath();
+  const icon = iconPath
+    ? nativeImage.createFromPath(iconPath)
+    : nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
   tray = new Tray(icon);
   tray.setToolTip("Utility");
   tray.setContextMenu(
@@ -212,11 +225,13 @@ async function startLocalApi(): Promise<void> {
 
 function createWindow(): void {
   const savedState = loadWindowState();
+  const iconPath = getWindowIconPath();
   mainWindow = new BrowserWindow({
     width: savedState?.width ?? 1280,
     height: savedState?.height ?? 820,
     minWidth: 920,
     minHeight: 620,
+    ...(iconPath ? { icon: iconPath } : {}),
     ...(savedState?.x !== undefined && savedState.y !== undefined
       ? { x: savedState.x, y: savedState.y }
       : {}),
