@@ -177,10 +177,10 @@ function createTray(): void {
     ? nativeImage.createFromPath(iconPath)
     : nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
   tray = new Tray(icon);
-  tray.setToolTip("Utility");
+  tray.setToolTip("Snow");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open Utility", click: () => showMainWindow() },
+      { label: "Open Snow", click: () => showMainWindow() },
       { type: "separator" },
       {
         label: "Quit",
@@ -235,7 +235,7 @@ function createWindow(): void {
     ...(savedState?.x !== undefined && savedState.y !== undefined
       ? { x: savedState.x, y: savedState.y }
       : {}),
-    title: "Utility",
+    title: "Snow",
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: "#00000000",

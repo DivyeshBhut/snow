@@ -15,8 +15,8 @@
     "pack:win": "pnpm run build && electron-builder --win"
   },
   "build": {
-    "appId": "com.utility.desktop",
-    "productName": "Utility",
+    "appId": "com.snow.desktop",
+    "productName": "Snow",
     "directories": {
       "output": "release"
     },

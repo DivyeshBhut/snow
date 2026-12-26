@@ -48,6 +48,22 @@ function RailTooltip({
   );
 }
 
+function BrandMark() {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <div className="grid shrink-0 grid-cols-2 gap-1">
+        <span className="size-1.5 rounded-full bg-white" />
+        <span className="size-1.5 rounded-full bg-[#9eb7e5]" />
+        <span className="size-1.5 rounded-full bg-[#9eb7e5]" />
+        <span className="size-1.5 rounded-full bg-white" />
+      </div>
+      <span className="truncate text-sm font-semibold tracking-tight text-white">
+        Snow
+      </span>
+    </div>
+  );
+}
+
 export function AppSidebar({
   activeMenu,
   onSelectMenu,
@@ -83,11 +99,7 @@ export function AppSidebar({
               expanded ? "justify-between px-2" : "justify-center"
             )}
           >
-            {expanded && (
-              <span className="truncate text-sm font-semibold tracking-tight text-white">
-                Utility
-              </span>
-            )}
+            {expanded && <BrandMark />}
 
             {onToggleExpand && (
               <RailTooltip label="Toggle sidebar (Ctrl+B)" disabled={expanded}>
@@ -174,16 +186,8 @@ export function AppSidebar({
             <SheetTitle>Navigation</SheetTitle>
             <SheetDescription>Switch between workspace tools</SheetDescription>
           </SheetHeader>
-          <div className="mb-6 flex items-center gap-3 px-2 pt-1">
-            <div className="grid grid-cols-2 gap-1">
-              <span className="size-2 rounded-full bg-white" />
-              <span className="size-2 rounded-full bg-[#9eb7e5]" />
-              <span className="size-2 rounded-full bg-[#9eb7e5]" />
-              <span className="size-2 rounded-full bg-white" />
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-white">
-              Personal Utility
-            </span>
+          <div className="mb-6 flex items-center px-2 pt-1">
+            <BrandMark />
           </div>
 
           <nav className="flex flex-col gap-1.5">
