@@ -1,5 +1,12 @@
 import type { ReactElement } from "react";
-import { FileJson, Link2, PanelLeft, Server, Settings } from "lucide-react";
+import {
+  FileJson,
+  Link2,
+  PanelLeft,
+  Server,
+  Settings,
+  Snowflake,
+} from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -51,12 +58,7 @@ function RailTooltip({
 function BrandMark() {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <div className="grid shrink-0 grid-cols-2 gap-1">
-        <span className="size-1.5 rounded-full bg-white" />
-        <span className="size-1.5 rounded-full bg-[#9eb7e5]" />
-        <span className="size-1.5 rounded-full bg-[#9eb7e5]" />
-        <span className="size-1.5 rounded-full bg-white" />
-      </div>
+      <Snowflake className="size-7 shrink-0 text-[#9eb7e5] stroke-[2.2]" />
       <span className="truncate text-sm font-semibold tracking-tight text-white">
         Snow
       </span>

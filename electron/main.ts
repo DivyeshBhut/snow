@@ -41,7 +41,7 @@ let desktopPrefs: DesktopPrefs = { closeToTray: true, openAtLogin: false };
 const TRAY_ICON_DATA_URL =
   "data:image/svg+xml;base64," +
   Buffer.from(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#16181c"/><circle cx="5" cy="5" r="2" fill="#ffffff"/><circle cx="11" cy="5" r="2" fill="#9eb7e5"/><circle cx="5" cy="11" r="2" fill="#9eb7e5"/><circle cx="11" cy="11" r="2" fill="#ffffff"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="4" fill="#181a1f"/><g transform="translate(8,8)" fill="none" stroke="#9eb7e5" stroke-width="1.3" stroke-linecap="round"><line x1="0" y1="-5" x2="0" y2="5"/><line x1="-4.33" y1="-2.5" x2="4.33" y2="2.5"/><line x1="-4.33" y1="2.5" x2="4.33" y2="-2.5"/></g></svg>'
   ).toString("base64");
 
 function getWindowStatePath(): string {
