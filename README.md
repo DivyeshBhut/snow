@@ -1,20 +1,45 @@
-# Snow
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Snow — Local-first developer workspace, built for speed" width="100%" />
+</p>
 
-Snow is a local-first desktop developer utility built with Electron, React 19, Vite, Express, and SQLite.
+<p align="center">
+  <a href="https://github.com/DivyeshBhut/snow/releases">Download</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#project-structure">Architecture</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#build--release">Build</a> ·
+  <a href="#contributing">Contributing</a>
+</p>
+
+<p align="center">
+  Manage your links, SSH servers, JSON diffs, and daily tasks in one fast, local-first Windows desktop app.
+</p>
+
+---
+
+## Preview
+
+<p align="center">
+  Download the latest Windows installer from <a href="https://github.com/DivyeshBhut/snow/releases">GitHub Releases</a>.
+</p>
+
+<p align="center">
+  <img src="docs/assets/preview.png" alt="Snow Todo Calendar Preview" width="100%" />
+</p>
 
 ## Features
 
-- **Links**: Organize bookmarks into folders with drag-and-drop reordering, search, and quick-open actions.
-- **Servers**: Manage SSH server profiles and run remote commands or health checks with encrypted credentials.
-- **JSON Diff**: Compare two JSON payloads or compare against saved testcase fixtures.
-- **Todo**: Priority swimlane board (`Board`), weekly agenda (`Calendar`) with drag-and-drop scheduling, daily recurring templates, rollover, estimates, and desktop reminders.
-- **Settings**: Appearance (theme & accent), Desktop preferences (close to tray, open at login), Testcase Compare configuration, Todo daily templates, Backup & Data export/import, keyboard shortcuts, and System info.
+- **Links** — Organize bookmarks into folders with drag-and-drop reordering, search, and quick-open actions.
+- **Servers** — Manage SSH server profiles and run remote commands or health checks with AES-256-GCM encrypted credentials.
+- **JSON Diff** — Compare two JSON payloads side-by-side or validate against saved testcase fixtures.
+- **Todo** — Priority swimlane **Board**, weekly **Calendar** agenda with drag-and-drop scheduling, daily recurring templates, rollover, time estimates, and desktop reminders.
+- **Settings** — Theme & accent customization, desktop tray/login preferences, Testcase Compare profiles, Todo daily templates, full JSON backup export/import, and keyboard shortcuts.
 
 ## Tech Stack
 
-- **Desktop shell**: Electron (`electron/main.ts`, `electron/preload.ts`)
+- **Desktop Shell**: Electron (`electron/main.ts`, `electron/preload.ts`)
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, shadcn/ui (`apps/web`)
-- **Local API & storage**: Express, SQLite via `better-sqlite3`, Zod (`apps/api`, stored in `snow.db`)
+- **Local API & Storage**: Express, SQLite via `better-sqlite3`, Zod (`apps/api`, stored in `snow.db`)
 - **Monorepo**: pnpm workspaces (`apps/api`, `apps/web`)
 
 ## Project Structure
@@ -32,18 +57,17 @@ snow/
 │       └── src/
 │           ├── components/  # Page components + todo/ & ui/ subfolders
 │           └── lib/         # Typed API clients, branded IDs, helpers
+├── docs/assets/             # README banner & preview images
 ├── electron/                # Electron main process, tray, notifications, preload
 ├── resources/               # App icons
 └── test/                    # Workspace test runner (node test/run.mjs)
 ```
 
-## Getting Started
+## Development
 
 ```bash
 pnpm install
 ```
-
-### Development
 
 Run the web + API dev servers in parallel:
 
@@ -57,32 +81,32 @@ Or launch the full Electron desktop app in dev mode:
 pnpm run electron:dev
 ```
 
-### Typecheck, Build & Test
+### Typecheck & Test
 
 ```bash
 pnpm run typecheck
 pnpm run test
-pnpm run build
 ```
 
-### Packaging (Windows)
+## Build & Release
 
 ```bash
-pnpm run pack:dir   # Unpacked directory build in release/
-pnpm run pack:win   # Windows installer build in release/
+pnpm run build      # Build API, Web, and Electron TypeScript
+pnpm run pack:dir   # Unpacked Windows build in release/win-unpacked
+pnpm run pack:win   # Windows NSIS installer in release/Snow Setup <version>.exe
 ```
 
-## Contributor Guide
+## Contributing
 
 ### Code Conventions
 
-- **Branded IDs & Zod schemas**: Define entity schemas and branded ID types in `apps/web/src/lib/` and `apps/api/src/routes/`.
-- **Avoid unsafe `as` casts**: Validate external boundaries (API responses, Electron IPC, `localStorage`, `<Select>` values) with Zod `safeParse` or type guards.
-- **Modular UI**: Keep feature-specific subcomponents under `apps/web/src/components/<feature>/` and shared primitives under `apps/web/src/components/ui/`.
+- **Branded IDs & Zod schemas** — Define entity schemas and branded ID types in `apps/web/src/lib/` and `apps/api/src/routes/`.
+- **Avoid unsafe `as` casts** — Validate external boundaries (API responses, Electron IPC, `localStorage`, `<Select>` values) with Zod `safeParse` or type guards.
+- **Modular UI** — Keep feature-specific subcomponents under `apps/web/src/components/<feature>/` and shared primitives under `apps/web/src/components/ui/`.
 
 ### Adding a New Feature
 
-1. **Database & API (`apps/api/src/`)**: Add table migrations in `db.ts`, create a route module in `routes/`, register it in `index.ts`, and include the data in `routes/backup.ts` export/import.
-2. **Typed Client (`apps/web/src/lib/`)**: Add Zod schemas, branded IDs if needed, and `apiFetch` helpers.
-3. **UI (`apps/web/src/components/`)**: Build the page and subcomponents, wire navigation in `App.tsx`, and add tests covering both API routes and UI behavior.
-4. **Verify**: Run `pnpm run typecheck` and `pnpm run test` before committing.
+1. **Database & API (`apps/api/src/`)** — Add table migrations in `db.ts`, create a route module in `routes/`, register it in `index.ts`, and include the data in `routes/backup.ts` export/import.
+2. **Typed Client (`apps/web/src/lib/`)** — Add Zod schemas, branded IDs if needed, and `apiFetch` helpers.
+3. **UI (`apps/web/src/components/`)** — Build the page and subcomponents, wire navigation in `App.tsx`, and add tests covering both API routes and UI behavior.
+4. **Verify** — Run `pnpm run typecheck` and `pnpm run test` before opening a PR.
