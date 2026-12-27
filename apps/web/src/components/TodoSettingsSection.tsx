@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDuration, parseDurationMinutes } from "@/lib/duration";
+import { parseReminderTime } from "@/lib/reminderTime";
 import {
   createTodoTemplate,
   deleteTodoTemplate,
@@ -175,6 +176,7 @@ export function TodoSettingsSection() {
   const [priority, setPriority] = useState<TodoPriority>("medium");
   const [estimateDraft, setEstimateDraft] = useState("");
   const [reminderTime, setReminderTime] = useState("");
+  const [reminderEnabled, setReminderEnabled] = useState(false);
   const [days, setDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TodoTemplate | null>(null);
@@ -253,6 +255,7 @@ export function TodoSettingsSection() {
         : ""
     );
     setReminderTime("");
+    setReminderEnabled(false);
     setDays([0, 1, 2, 3, 4, 5, 6]);
     setDialogOpen(true);
   }
@@ -264,6 +267,7 @@ export function TodoSettingsSection() {
     setPriority(tpl.priority);
     setEstimateDraft(tpl.estimateMin ? formatDuration(tpl.estimateMin) : "");
     setReminderTime(tpl.reminderTime ?? "");
+    setReminderEnabled(tpl.reminderEnabled ?? Boolean(tpl.reminderTime));
     setDays(tpl.days);
     setDialogOpen(true);
   }
@@ -280,6 +284,10 @@ export function TodoSettingsSection() {
   async function handleSaveTemplate() {
     const cleanTitle = title.trim();
     if (!cleanTitle || saving || days.length === 0) return;
+    if (reminderEnabled && !parseReminderTime(reminderTime)) {
+      toast.error("Pick a reminder time or turn the reminder off");
+      return;
+    }
     const estimateMin = parseDurationMinutes(estimateDraft);
     setSaving(true);
     try {
@@ -291,6 +299,7 @@ export function TodoSettingsSection() {
           estimateMin,
           days,
           reminderTime: reminderTime || null,
+          reminderEnabled,
         });
         setTemplates((prev) =>
           prev.map((t) => (t.id === editing.id ? updated : t))
@@ -304,6 +313,7 @@ export function TodoSettingsSection() {
           days,
           enabled: true,
           reminderTime: reminderTime || null,
+          reminderEnabled,
         });
         setTemplates((prev) => [...prev, created]);
       }
@@ -444,7 +454,9 @@ export function TodoSettingsSection() {
                       {tpl.estimateMin
                         ? ` · ${formatDuration(tpl.estimateMin)}`
                         : ""}
-                      {tpl.reminderTime ? ` · Reminder ${tpl.reminderTime}` : ""}
+                      {tpl.reminderTime && tpl.reminderEnabled
+                        ? ` · Reminder ${tpl.reminderTime}`
+                        : ""}
                     </p>
                   </div>
                 </div>
@@ -747,6 +759,8 @@ export function TodoSettingsSection() {
                 id="tpl-reminder"
                 value={reminderTime}
                 onChange={setReminderTime}
+                enabled={reminderEnabled}
+                onEnabledChange={setReminderEnabled}
               />
             </div>
 
@@ -806,7 +820,11 @@ export function TodoSettingsSection() {
             <Button
               type="button"
               size="sm"
-              disabled={saving || !title.trim()}
+              disabled={
+                saving ||
+                !title.trim() ||
+                (reminderEnabled && !parseReminderTime(reminderTime))
+              }
               onClick={() => void handleSaveTemplate()}
             >
               {editing ? "Save" : "Add daily task"}

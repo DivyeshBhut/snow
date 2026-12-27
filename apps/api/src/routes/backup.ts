@@ -56,6 +56,7 @@ const backupTodoSchema = z.object({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
     .nullable()
     .optional(),
+  reminderEnabled: z.boolean().optional(),
   templateTitle: z.string().trim().min(1).max(200).nullable().optional(),
   templateDate: z
     .string()
@@ -76,6 +77,7 @@ const backupTodoTemplateSchema = z.object({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
     .nullable()
     .optional(),
+  reminderEnabled: z.boolean().optional(),
 });
 
 const backupTodoSettingsSchema = z.object({
@@ -162,7 +164,7 @@ router.get("/", (_req, res) => {
     >;
     const todoTemplates = db
       .prepare(
-        "SELECT id, title, description, priority, estimate_min, days_json, enabled, reminder_time FROM todo_templates ORDER BY position ASC, id ASC"
+        "SELECT id, title, description, priority, estimate_min, days_json, enabled, reminder_time, reminder_enabled FROM todo_templates ORDER BY position ASC, id ASC"
       )
       .all() as Array<
       Pick<
@@ -175,6 +177,7 @@ router.get("/", (_req, res) => {
         | "days_json"
         | "enabled"
         | "reminder_time"
+        | "reminder_enabled"
       >
     >;
     const templateTitleById = new Map<number, string>();
@@ -184,7 +187,7 @@ router.get("/", (_req, res) => {
 
     const todos = db
       .prepare(
-        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time FROM todos ORDER BY position ASC, id DESC"
+        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time, reminder_enabled FROM todos ORDER BY position ASC, id DESC"
       )
       .all() as Array<
       Pick<
@@ -200,6 +203,7 @@ router.get("/", (_req, res) => {
         | "template_id"
         | "template_date"
         | "reminder_time"
+        | "reminder_enabled"
       >
     >;
     const todoSettings = db
@@ -274,6 +278,10 @@ router.get("/", (_req, res) => {
         pinned: Boolean(t.pinned),
         estimateMin: t.estimate_min ?? null,
         reminderTime: t.reminder_time ?? null,
+        reminderEnabled:
+          t.reminder_enabled === undefined
+            ? Boolean(t.reminder_time)
+            : Boolean(t.reminder_enabled),
         templateTitle:
           t.template_id !== null && t.template_id !== undefined
             ? templateTitleById.get(Number(t.template_id)) ?? null
@@ -298,6 +306,10 @@ router.get("/", (_req, res) => {
           days,
           enabled: Boolean(tpl.enabled),
           reminderTime: tpl.reminder_time ?? null,
+          reminderEnabled:
+            tpl.reminder_enabled === undefined
+              ? Boolean(tpl.reminder_time)
+              : Boolean(tpl.reminder_enabled),
         };
       }),
       ...(todoSettings
@@ -499,7 +511,7 @@ router.post("/import", (req, res) => {
       const incomingTemplates = backup.todoTemplates ?? [];
       if (incomingTemplates.length > 0) {
         const insertTpl = db.prepare(
-          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled, reminder_time) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"
+          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled, reminder_time, reminder_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
         );
         for (const tpl of incomingTemplates) {
           if (mode === "merge" && templateIdByTitle.has(tpl.title)) continue;
@@ -510,7 +522,8 @@ router.post("/import", (req, res) => {
             tpl.estimateMin ?? null,
             JSON.stringify(tpl.days ?? [0, 1, 2, 3, 4, 5, 6]),
             tpl.enabled ? 1 : 0,
-            tpl.reminderTime ?? null
+            tpl.reminderTime ?? null,
+            (tpl.reminderEnabled ?? Boolean(tpl.reminderTime)) ? 1 : 0
           ) as { id: number } | undefined;
           if (inserted) {
             templateIdByTitle.set(tpl.title, Number(inserted.id));
@@ -546,7 +559,7 @@ router.post("/import", (req, res) => {
           nextTodoPos = posRow?.next_pos ?? 0;
         }
         const insertTodo = db.prepare(
-          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time, reminder_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         for (const todo of incomingTodos) {
           const linkedTemplateId = todo.templateTitle
@@ -580,7 +593,8 @@ router.post("/import", (req, res) => {
             nextTodoPos + importedTodos,
             linkedTemplateId,
             templateDate,
-            todo.reminderTime ?? null
+            todo.reminderTime ?? null,
+            (todo.reminderEnabled ?? Boolean(todo.reminderTime)) ? 1 : 0
           );
           importedTodos += 1;
         }

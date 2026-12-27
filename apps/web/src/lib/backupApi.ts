@@ -39,6 +39,7 @@ export const backupDataSchema = z.object({
         pinned: z.boolean().optional().default(false),
         estimateMin: z.number().int().positive().nullable().optional(),
         reminderTime: z.string().nullable().optional(),
+        reminderEnabled: z.boolean().optional(),
         templateTitle: z.string().nullable().optional(),
         templateDate: z.string().nullable().optional(),
       })
@@ -54,6 +55,7 @@ export const backupDataSchema = z.object({
         days: z.array(z.number().int().min(0).max(6)).optional(),
         enabled: z.boolean().optional().default(true),
         reminderTime: z.string().nullable().optional(),
+        reminderEnabled: z.boolean().optional(),
       })
     )
     .optional(),

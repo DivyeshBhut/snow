@@ -8,6 +8,16 @@ import {
 } from "react";
 import { Loader2, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -76,6 +86,8 @@ export function FixtureProfilesSettings() {
   const [formBody, setFormBody] = useState('{"requestId":"{{requestId}}"}');
   const [formHeaders, setFormHeaders] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<FixtureProfile | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [uploadingProfileId, setUploadingProfileId] = useState<number | null>(
     null
   );
@@ -158,14 +170,18 @@ export function FixtureProfilesSettings() {
 
   async function handleDelete(profile: FixtureProfile) {
     try {
+      setDeleting(true);
       await deleteFixtureProfile(profile.id);
       setProfiles((prev) => prev.filter((p) => p.id !== profile.id));
       window.dispatchEvent(new Event("utility:fixtures-updated"));
       toast.success(`Deleted "${profile.name}"`);
+      setDeleteTarget(null);
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Failed to delete feature"
       );
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -317,7 +333,7 @@ export function FixtureProfilesSettings() {
                     variant="ghost"
                     size="icon-sm"
                     title="Delete feature"
-                    onClick={() => void handleDelete(profile)}
+                    onClick={() => setDeleteTarget(profile)}
                     className="text-muted-foreground hover:text-destructive"
                   >
                     <Trash2 className="size-3.5" />
@@ -433,6 +449,35 @@ export function FixtureProfilesSettings() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => !open && !deleting && setDeleteTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete feature?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget
+                ? `"${deleteTarget.name}"${deleteTarget.fixtureCount > 0 ? ` and its ${deleteTarget.fixtureCount} indexed ${deleteTarget.fixtureCount === 1 ? "testcase" : "testcases"}` : ""} will be permanently removed.`
+                : "This feature will be permanently removed."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              className="bg-rose-600 text-white hover:bg-rose-700"
+              onClick={() => {
+                if (!deleteTarget) return;
+                void handleDelete(deleteTarget);
+              }}
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

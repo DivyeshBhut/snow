@@ -52,6 +52,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { formatDuration, parseDurationMinutes } from "@/lib/duration";
 import type { TodoId } from "@/lib/ids";
+import { parseReminderTime } from "@/lib/reminderTime";
 import {
   createTodo,
   deleteTodo,
@@ -151,6 +152,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
   const [formDueLabel, setFormDueLabel] = useState("Today");
   const [formEstimate, setFormEstimate] = useState("");
   const [formReminderTime, setFormReminderTime] = useState("");
+  const [formReminderEnabled, setFormReminderEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Todo | null>(null);
 
@@ -234,6 +236,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
         : ""
     );
     setFormReminderTime("");
+    setFormReminderEnabled(false);
     setDialogOpen(true);
   }
 
@@ -266,6 +269,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
     setFormDueLabel(todo.dueLabel);
     setFormEstimate(todo.estimateMin ? formatDuration(todo.estimateMin) : "");
     setFormReminderTime(todo.reminderTime ?? "");
+    setFormReminderEnabled(todo.reminderEnabled ?? Boolean(todo.reminderTime));
     setDialogOpen(true);
   }
 
@@ -288,6 +292,10 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
   async function handleSaveForm() {
     const title = formTitle.trim();
     if (!title || saving) return;
+    if (formReminderEnabled && !parseReminderTime(formReminderTime)) {
+      toast.error("Pick a reminder time or turn the reminder off");
+      return;
+    }
     setSaving(true);
 
     const estimateMin = parseDurationMinutes(formEstimate);
@@ -300,6 +308,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
       dueLabel: formDueLabel.trim(),
       estimateMin,
       reminderTime: formReminderTime || null,
+      reminderEnabled: formReminderEnabled,
     };
 
     try {
@@ -468,31 +477,31 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
             </Button>
           )}
 
-          <div className="app-no-drag inline-flex items-center rounded-lg border border-border/70 bg-muted/50 p-0.5">
+          <div className="app-no-drag inline-flex items-center gap-0.5 rounded-xl border border-border/70 bg-muted/50 p-1">
             <button
               type="button"
               onClick={() => setViewMode("board")}
               className={cn(
-                "flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                "flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors",
                 viewMode === "board"
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <Columns3 className="size-3.5" />
+              <Columns3 className="size-4" />
               Board
             </button>
             <button
               type="button"
               onClick={() => setViewMode("calendar")}
               className={cn(
-                "flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                "flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors",
                 viewMode === "calendar"
                   ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <CalendarDays className="size-3.5" />
+              <CalendarDays className="size-4" />
               Calendar
             </button>
           </div>
@@ -886,6 +895,8 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
                 id="todo-form-reminder"
                 value={formReminderTime}
                 onChange={setFormReminderTime}
+                enabled={formReminderEnabled}
+                onEnabledChange={setFormReminderEnabled}
               />
             </div>
           </div>
@@ -917,7 +928,12 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
               <Button
                 type="button"
                 size="sm"
-                disabled={saving || !formTitle.trim()}
+                disabled={
+                  saving ||
+                  !formTitle.trim() ||
+                  (formReminderEnabled &&
+                    !parseReminderTime(formReminderTime))
+                }
                 onClick={() => void handleSaveForm()}
               >
                 {editingTodo ? "Save" : "Add task"}

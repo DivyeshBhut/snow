@@ -6,6 +6,7 @@ export interface ReminderTodo {
   status: string;
   dueLabel: string;
   reminderTime?: string | null;
+  reminderEnabled?: boolean;
 }
 
 export interface DueReminder {
@@ -40,6 +41,7 @@ export function getDueReminder(
   now: Date
 ): DueReminder | null {
   if (todo.status === "done") return null;
+  if (todo.reminderEnabled === false) return null;
   const time = todo.reminderTime?.trim() ?? "";
   const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
   if (!timeMatch) return null;

@@ -68,11 +68,20 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
         estimateMin: 15,
         days: [0, 1, 2, 3, 4, 5, 6],
         reminderTime: "09:15",
+        reminderEnabled: false,
       }),
     });
     assert.equal(tplRes.status, 201);
     const tpl = await tplRes.json();
     assert.equal(tpl.reminderTime, "09:15");
+    assert.equal(tpl.reminderEnabled, false);
+
+    const missingReminderRes = await fetch(`${baseUrl}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Missing reminder time", reminderEnabled: true }),
+    });
+    assert.equal(missingReminderRes.status, 400);
 
     // 3. Sync daily twice on same date -> creates only once
     const firstSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
@@ -134,6 +143,7 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
       (t: { title: string }) => t.title === "Review staging logs"
     );
     assert.equal(syncedTodo.reminderTime, "09:15");
+    assert.equal(syncedTodo.reminderEnabled, false);
     const reorderRes = await fetch(`${baseUrl}/api/todos/reorder`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -152,10 +162,17 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
     const patchedTodo = await fetch(`${baseUrl}/api/todos/${pastOpen.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "Past open renamed", estimateMin: 90 }),
+      body: JSON.stringify({
+        title: "Past open renamed",
+        estimateMin: 90,
+        reminderTime: "08:45",
+        reminderEnabled: false,
+      }),
     }).then((r) => r.json());
     assert.equal(patchedTodo.title, "Past open renamed");
     assert.equal(patchedTodo.estimateMin, 90);
+    assert.equal(patchedTodo.reminderTime, "08:45");
+    assert.equal(patchedTodo.reminderEnabled, false);
 
     // Pause template -> sync on another day should NOT create a task
     await fetch(`${baseUrl}/api/todos/templates/${tpl.id}`, {

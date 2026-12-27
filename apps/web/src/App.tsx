@@ -314,7 +314,7 @@ export function App() {
               <Separator orientation="vertical" className="mr-1 h-4 md:hidden" />
               <nav
                 aria-label="Breadcrumb"
-                className="flex items-center gap-1.5 text-base leading-none font-semibold tracking-tight"
+                className="flex shrink-0 items-center gap-1.5 text-base leading-none font-semibold tracking-tight whitespace-nowrap"
               >
                 {activeMenu === "settings" ? (
                   <>

@@ -76,6 +76,7 @@ export interface TodoRow {
   template_id?: TodoTemplateId | null;
   template_date?: string | null;
   reminder_time?: string | null;
+  reminder_enabled?: number | boolean;
   created_at: string;
 }
 
@@ -89,6 +90,7 @@ export interface TodoTemplateRow {
   enabled: number | boolean;
   position: number;
   reminder_time?: string | null;
+  reminder_enabled?: number | boolean;
   created_at: string;
 }
 
@@ -238,6 +240,16 @@ export const migrations: Migration[] = [
       `ALTER TABLE todos ADD COLUMN reminder_time TEXT;`,
       `ALTER TABLE todo_templates ADD COLUMN reminder_time TEXT;`,
       `ALTER TABLE todo_settings ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;`,
+    ],
+  },
+  {
+    version: 6,
+    name: "todo_reminder_toggle",
+    statements: [
+      `ALTER TABLE todos ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 0;`,
+      `ALTER TABLE todo_templates ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 0;`,
+      `UPDATE todos SET reminder_enabled = 1 WHERE reminder_time IS NOT NULL;`,
+      `UPDATE todo_templates SET reminder_enabled = 1 WHERE reminder_time IS NOT NULL;`,
     ],
   },
 ];

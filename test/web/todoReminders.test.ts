@@ -37,6 +37,18 @@ test("getDueReminder fires inside the 15 minute window once per task time", () =
   );
 });
 
+test("getDueReminder does not fire when the reminder toggle is off", () => {
+  const now = new Date(2026, 11, 28, 9, 35, 0);
+  assert.equal(
+    getDueReminder({ ...baseTodo, reminderEnabled: false }, now),
+    null
+  );
+  assert.equal(
+    getDueReminder({ ...baseTodo, reminderEnabled: true }, now)?.key,
+    "7:2026-12-28:09:30"
+  );
+});
+
 test("getDueReminder resolves Today and Tomorrow due labels", () => {
   const now = new Date(2026, 11, 27, 18, 0, 0);
   assert.equal(

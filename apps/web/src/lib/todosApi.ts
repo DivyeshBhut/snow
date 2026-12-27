@@ -27,6 +27,7 @@ export const todoSchema = z.object({
   templateId: z.number().int().positive().nullable().optional(),
   templateDate: z.string().nullable().optional(),
   reminderTime: z.string().nullable().optional().default(null),
+  reminderEnabled: z.boolean().optional().default(false),
   streak: z.number().int().nonnegative().optional().default(0),
   createdAt: z.string(),
 });
@@ -42,6 +43,7 @@ export const todoTemplateSchema = z.object({
   days: z.array(z.number().int().min(0).max(6)),
   enabled: z.boolean(),
   reminderTime: z.string().nullable().optional().default(null),
+  reminderEnabled: z.boolean().optional().default(false),
   streak: z.number().int().nonnegative().optional().default(0),
   createdAt: z.string(),
 });
@@ -81,6 +83,7 @@ export interface CreateTodoInput {
   pinned?: boolean;
   estimateMin?: number | null;
   reminderTime?: string | null;
+  reminderEnabled?: boolean;
 }
 
 export interface UpdateTodoInput {
@@ -93,6 +96,7 @@ export interface UpdateTodoInput {
   pinned?: boolean;
   estimateMin?: number | null;
   reminderTime?: string | null;
+  reminderEnabled?: boolean;
 }
 
 export interface CreateTodoTemplateInput {
@@ -103,6 +107,7 @@ export interface CreateTodoTemplateInput {
   days: number[];
   enabled?: boolean;
   reminderTime?: string | null;
+  reminderEnabled?: boolean;
 }
 
 export interface UpdateTodoTemplateInput {
@@ -113,6 +118,7 @@ export interface UpdateTodoTemplateInput {
   days?: number[];
   enabled?: boolean;
   reminderTime?: string | null;
+  reminderEnabled?: boolean;
 }
 
 export type UpdateTodoSettingsInput = Partial<TodoSettings>;

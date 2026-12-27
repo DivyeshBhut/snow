@@ -210,6 +210,7 @@ export function TodoCalendarView({
           templateId: tpl.id,
           templateDate: day.iso,
           reminderTime: tpl.reminderTime,
+          reminderEnabled: tpl.reminderEnabled,
           streak: tpl.streak,
           createdAt: "",
         });

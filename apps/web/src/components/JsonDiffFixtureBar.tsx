@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   FileText,
+  Info,
   ListChecks,
   Loader2,
   Search,
   X,
 } from "lucide-react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -109,6 +112,7 @@ export function JsonDiffFixtureBar({ onCompared }: JsonDiffFixtureBarProps) {
   const [requestId, setRequestId] = useState("");
   const [fetching, setFetching] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchInput, setBatchInput] = useState("");
@@ -225,6 +229,7 @@ export function JsonDiffFixtureBar({ onCompared }: JsonDiffFixtureBarProps) {
       setSelectedFile(targetFile);
       setQuery(targetFile.fileName);
       setDropdownOpen(false);
+      setPopoverOpen(false);
       onCompared(result);
     } catch (err) {
       toast.error(
@@ -310,129 +315,218 @@ export function JsonDiffFixtureBar({ onCompared }: JsonDiffFixtureBarProps) {
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
-        {profiles.length > 1 && (
-          <Select
-            value={activeProfile ? String(activeProfile.id) : ""}
-            onValueChange={(val) => setSelectedProfileId(Number(val))}
-          >
-            <SelectTrigger className="h-8 w-32 text-xs">
-              <SelectValue placeholder="Feature" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.map((p) => (
-                <SelectItem key={p.id} value={String(p.id)} className="text-xs">
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-
-        <div ref={containerRef} className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onFocus={() => setDropdownOpen(true)}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedFile(null);
-              setDropdownOpen(true);
-            }}
-            placeholder="Search testcase..."
-            aria-label="Search testcase"
-            className="h-8 w-44 rounded-lg pr-7 pl-8 text-xs md:w-56"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setSelectedFile(null);
-                setDropdownOpen(true);
-              }}
-              aria-label="Clear testcase search"
-              className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-
-          {dropdownOpen && (
-            <div className="absolute top-full right-0 z-50 mt-1 max-h-64 w-72 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
-              {files.length === 0 ? (
-                <div className="px-3 py-2.5 text-xs text-muted-foreground">
-                  No `.zip` fixtures uploaded for {activeProfile?.name}. Upload
-                  in Settings.
-                </div>
-              ) : matchingFiles.length === 0 ? (
-                <div className="px-3 py-2.5 text-xs text-muted-foreground">
-                  No testcase matches "{query}"
-                </div>
-              ) : (
-                matchingFiles.map((file) => {
-                  const isSelected = selectedFile?.id === file.id;
-                  return (
-                    <button
-                      key={file.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedFile(file);
-                        setQuery(file.fileName);
-                        setDropdownOpen(false);
-                      }}
-                      className={cn(
-                        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
-                        isSelected
-                          ? "bg-accent font-medium text-accent-foreground"
-                          : "text-popover-foreground hover:bg-muted"
-                      )}
-                    >
-                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono">
-                        {file.fileName}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
-        </div>
-
-        <Input
-          value={requestId}
-          onChange={(e) => setRequestId(e.target.value)}
-          placeholder="Request ID"
-          aria-label="Request ID"
-          className="h-8 w-32 rounded-lg font-mono text-xs md:w-40"
-        />
-
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          disabled={fetching || !requestId.trim() || files.length === 0}
-          className="h-8 gap-1.5 px-2.5 text-xs"
-        >
-          {fetching && <Loader2 className="size-3.5 animate-spin" />}
-          {fetching ? "Fetching..." : "Fetch"}
-        </Button>
-
-        <HoverTooltip label="Batch check multiple testcases" side="bottom">
+      <PopoverPrimitive.Root
+        open={popoverOpen}
+        onOpenChange={(open) => {
+          setPopoverOpen(open);
+          if (!open) setDropdownOpen(false);
+        }}
+      >
+        <PopoverPrimitive.Trigger asChild>
           <Button
             type="button"
-            size="icon-sm"
-            variant="ghost"
-            disabled={files.length === 0}
-            onClick={() => setBatchOpen(true)}
-            aria-label="Batch check"
-            className="size-8 text-muted-foreground hover:text-foreground"
+            size="sm"
+            variant="outline"
+            className={cn(
+              "h-8 gap-1.5 px-2.5 text-xs",
+              popoverOpen &&
+                "border-[#9eb7e5] bg-[#f4f8ff] text-[#244a86] hover:bg-[#e9f1fb] dark:bg-[#9eb7e5]/15 dark:text-[#b9cdf0]"
+            )}
           >
-            <ListChecks className="size-4" />
+            <FileText className="size-3.5" />
+            Load testcase
+            <ChevronDown
+              className={cn(
+                "size-3.5 transition-transform",
+                popoverOpen && "rotate-180"
+              )}
+            />
           </Button>
-        </HoverTooltip>
-      </form>
+        </PopoverPrimitive.Trigger>
+
+        <PopoverPrimitive.Portal>
+          <PopoverPrimitive.Content
+            align="end"
+            sideOffset={8}
+            collisionPadding={10}
+            className="z-[60] w-[336px] rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-xl outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+          >
+            <form onSubmit={handleSubmit}>
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                  <FileText className="size-3.5 text-[#4f6f9f]" />
+                  Fetch testcase
+                </div>
+                <span className="text-[10.5px] text-muted-foreground">
+                  Fills both panes
+                </span>
+              </div>
+
+              {profiles.length > 1 && (
+                <div className="mb-2.5 space-y-1.5">
+                  <Label
+                    htmlFor="fixture-profile"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    Feature profile
+                  </Label>
+                  <Select
+                    value={activeProfile ? String(activeProfile.id) : ""}
+                    onValueChange={(val) => setSelectedProfileId(Number(val))}
+                  >
+                    <SelectTrigger
+                      id="fixture-profile"
+                      className="h-8 w-full text-xs"
+                    >
+                      <SelectValue placeholder="Feature" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="z-[70]">
+                      {profiles.map((p) => (
+                        <SelectItem
+                          key={p.id}
+                          value={String(p.id)}
+                          className="text-xs"
+                        >
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="fixture-search"
+                  className="text-[11px] text-muted-foreground"
+                >
+                  Search testcase
+                </Label>
+                <div ref={containerRef} className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    id="fixture-search"
+                    value={query}
+                    onFocus={() => setDropdownOpen(true)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setSelectedFile(null);
+                      setDropdownOpen(true);
+                    }}
+                    placeholder="Search testcase..."
+                    aria-label="Search testcase"
+                    className="h-8 w-full rounded-lg pr-7 pl-8 text-xs"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery("");
+                        setSelectedFile(null);
+                        setDropdownOpen(true);
+                      }}
+                      aria-label="Clear testcase search"
+                      className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+
+                  {dropdownOpen && (
+                    <div className="absolute top-full right-0 left-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg">
+                      {files.length === 0 ? (
+                        <div className="px-3 py-2.5 text-xs text-muted-foreground">
+                          No `.zip` fixtures uploaded for{" "}
+                          {activeProfile?.name}. Upload in Settings.
+                        </div>
+                      ) : matchingFiles.length === 0 ? (
+                        <div className="px-3 py-2.5 text-xs text-muted-foreground">
+                          No testcase matches "{query}"
+                        </div>
+                      ) : (
+                        matchingFiles.map((file) => {
+                          const isSelected = selectedFile?.id === file.id;
+                          return (
+                            <button
+                              key={file.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedFile(file);
+                                setQuery(file.fileName);
+                                setDropdownOpen(false);
+                              }}
+                              className={cn(
+                                "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
+                                isSelected
+                                  ? "bg-accent font-medium text-accent-foreground"
+                                  : "text-popover-foreground hover:bg-muted"
+                              )}
+                            >
+                              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="truncate font-mono">
+                                {file.fileName}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-2.5 flex items-center gap-1.5">
+                <Input
+                  value={requestId}
+                  onChange={(e) => setRequestId(e.target.value)}
+                  placeholder="Request ID"
+                  aria-label="Request ID"
+                  className="h-8 min-w-0 flex-1 rounded-lg font-mono text-xs"
+                />
+
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={fetching || !requestId.trim() || files.length === 0}
+                  className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
+                >
+                  {fetching && <Loader2 className="size-3.5 animate-spin" />}
+                  {fetching ? "Fetching..." : "Fetch"}
+                </Button>
+
+                <HoverTooltip
+                  label="Batch check multiple testcases"
+                  side="bottom"
+                >
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    disabled={files.length === 0}
+                    onClick={() => {
+                      setPopoverOpen(false);
+                      setBatchOpen(true);
+                    }}
+                    aria-label="Batch check"
+                    className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                  >
+                    <ListChecks className="size-4" />
+                  </Button>
+                </HoverTooltip>
+              </div>
+
+              <div className="mt-3 flex items-start gap-1.5 border-t border-border pt-2.5 text-[11px] leading-snug text-muted-foreground">
+                <Info className="mt-0.5 size-3 shrink-0" />
+                <span>
+                  Fetch loads expected &amp; actual output and compares them
+                  automatically.
+                </span>
+              </div>
+            </form>
+          </PopoverPrimitive.Content>
+        </PopoverPrimitive.Portal>
+      </PopoverPrimitive.Root>
 
       <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
         <DialogContent className="flex max-h-[85vh] flex-col gap-3 sm:max-w-xl">

@@ -9,6 +9,16 @@ import {
   Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -75,9 +85,11 @@ export function ServerOutputPanel({
   onToggleCollapse,
 }: ServerOutputPanelProps) {
   const [showAllRuns, setShowAllRuns] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
   useEffect(() => {
     setShowAllRuns(false);
+    setClearConfirmOpen(false);
   }, [activeServerId]);
 
   return (
@@ -212,7 +224,7 @@ export function ServerOutputPanel({
             !collapsed && (
               <button
                 type="button"
-                onClick={() => onClear(activeServerId)}
+                onClick={() => setClearConfirmOpen(true)}
                 className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
               >
                 <Eraser className="size-3" />
@@ -266,6 +278,30 @@ export function ServerOutputPanel({
               : "Click Run to execute these commands and stream output here."}
         </pre>
       )}
+
+      <AlertDialog
+        open={clearConfirmOpen}
+        onOpenChange={setClearConfirmOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear terminal history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              All saved run history for this server will be permanently
+              removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-rose-600 text-white hover:bg-rose-700"
+              onClick={() => onClear(activeServerId)}
+            >
+              Clear
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
