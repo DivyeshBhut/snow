@@ -50,11 +50,13 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
         dailyCapacityMin: 360,
         defaultPriority: "high",
         defaultEstimateMin: 30,
+        notificationsEnabled: false,
       }),
     }).then((r) => r.json());
     assert.equal(updatedSettings.autoRollover, true);
     assert.equal(updatedSettings.defaultView, "calendar");
     assert.equal(updatedSettings.dailyCapacityMin, 360);
+    assert.equal(updatedSettings.notificationsEnabled, false);
 
     // 2. Create daily template (every day)
     const tplRes = await fetch(`${baseUrl}/api/todos/templates`, {
@@ -65,10 +67,12 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
         priority: "high",
         estimateMin: 15,
         days: [0, 1, 2, 3, 4, 5, 6],
+        reminderTime: "09:15",
       }),
     });
     assert.equal(tplRes.status, 201);
     const tpl = await tplRes.json();
+    assert.equal(tpl.reminderTime, "09:15");
 
     // 3. Sync daily twice on same date -> creates only once
     const firstSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
@@ -129,6 +133,7 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
     const syncedTodo = todosAfterRoll.find(
       (t: { title: string }) => t.title === "Review staging logs"
     );
+    assert.equal(syncedTodo.reminderTime, "09:15");
     const reorderRes = await fetch(`${baseUrl}/api/todos/reorder`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

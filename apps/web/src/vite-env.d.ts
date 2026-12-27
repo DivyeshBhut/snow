@@ -21,6 +21,7 @@ export interface DesktopApi {
   setTranslucentSidebar: (enabled: boolean) => Promise<{ ok: boolean }>;
   getDesktopPrefs: () => Promise<DesktopPrefs>;
   setDesktopPrefs: (prefs: Partial<DesktopPrefs>) => Promise<DesktopPrefs>;
+  showNotification: (title: string, body: string) => Promise<boolean>;
   quitApp: () => Promise<void>;
 }
 

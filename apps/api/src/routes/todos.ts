@@ -15,6 +15,9 @@ const router = Router();
 const todoStatusSchema = z.enum(["todo", "in-progress", "done"]);
 const todoPrioritySchema = z.enum(["high", "medium", "low"]);
 const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date");
+const reminderTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time");
 const daysArraySchema = z
   .array(z.number().int().min(0).max(6))
   .min(1, "Select at least one day")
@@ -33,6 +36,7 @@ const createTodoSchema = z.object({
   dueLabel: z.string().trim().max(40).optional().default("Today"),
   pinned: z.boolean().optional().default(false),
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
+  reminderTime: reminderTimeSchema.nullable().optional(),
 });
 
 const updateTodoSchema = z
@@ -45,6 +49,7 @@ const updateTodoSchema = z
     dueLabel: z.string().trim().max(40).optional(),
     pinned: z.boolean().optional(),
     estimateMin: z.number().int().positive().max(1440).nullable().optional(),
+    reminderTime: reminderTimeSchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields provided to update",
@@ -61,6 +66,7 @@ const templateCreateSchema = z.object({
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
   days: daysArraySchema.optional().default([0, 1, 2, 3, 4, 5, 6]),
   enabled: z.boolean().optional().default(true),
+  reminderTime: reminderTimeSchema.nullable().optional(),
 });
 
 const templateUpdateSchema = z
@@ -71,6 +77,7 @@ const templateUpdateSchema = z
     estimateMin: z.number().int().positive().max(1440).nullable().optional(),
     days: daysArraySchema.optional(),
     enabled: z.boolean().optional(),
+    reminderTime: reminderTimeSchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields provided to update",
@@ -91,6 +98,7 @@ const settingsUpdateSchema = z
       .max(1440)
       .nullable()
       .optional(),
+    notificationsEnabled: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No settings provided to update",
@@ -101,10 +109,13 @@ const syncPayloadSchema = z.object({
 });
 
 const SELECT_COLUMNS =
-  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, created_at";
+  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, reminder_time, created_at";
 
 const TEMPLATE_COLUMNS =
-  "id, title, description, priority, estimate_min, days_json, enabled, position, created_at";
+  "id, title, description, priority, estimate_min, days_json, enabled, position, reminder_time, created_at";
+
+const SETTINGS_COLUMNS =
+  "id, auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled";
 
 function getLocalTodayIso(): string {
   const now = new Date();
@@ -228,6 +239,7 @@ function formatTodo(row: TodoRow, streaks?: Map<number, number>) {
     estimateMin: row.estimate_min ?? null,
     templateId,
     templateDate: row.template_date ?? null,
+    reminderTime: row.reminder_time ?? null,
     streak: templateId !== null ? streaks?.get(templateId) ?? 0 : 0,
     createdAt: row.created_at,
   };
@@ -242,6 +254,7 @@ function formatTemplate(row: TodoTemplateRow, streaks?: Map<number, number>) {
     estimateMin: row.estimate_min ?? null,
     days: parseDays(row.days_json),
     enabled: Boolean(row.enabled),
+    reminderTime: row.reminder_time ?? null,
     streak: streaks?.get(row.id) ?? 0,
     createdAt: row.created_at,
   };
@@ -256,26 +269,21 @@ function formatSettings(row: TodoSettingsRow) {
     dailyCapacityMin: row.daily_capacity_min ?? null,
     defaultPriority: normalizePriority(row.default_priority),
     defaultEstimateMin: row.default_estimate_min ?? null,
+    notificationsEnabled:
+      row.notifications_enabled === undefined
+        ? true
+        : Boolean(row.notifications_enabled),
   };
 }
 
 function readSettingsRow(): TodoSettingsRow {
   const db = getDb();
-  let row = db
-    .prepare(
-      `SELECT id, auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min
-       FROM todo_settings WHERE id = 1`
-    )
-    .get() as unknown as TodoSettingsRow | undefined;
+  const select = `SELECT ${SETTINGS_COLUMNS} FROM todo_settings WHERE id = 1`;
+  let row = db.prepare(select).get() as unknown as TodoSettingsRow | undefined;
 
   if (!row) {
     db.prepare("INSERT OR IGNORE INTO todo_settings (id) VALUES (1)").run();
-    row = db
-      .prepare(
-        `SELECT id, auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min
-         FROM todo_settings WHERE id = 1`
-      )
-      .get() as unknown as TodoSettingsRow;
+    row = db.prepare(select).get() as unknown as TodoSettingsRow;
   }
   return row;
 }
@@ -311,9 +319,10 @@ router.patch("/settings", (req, res) => {
              hide_weekends = ?,
              daily_capacity_min = ?,
              default_priority = ?,
-             default_estimate_min = ?
+             default_estimate_min = ?,
+             notifications_enabled = ?
          WHERE id = 1
-         RETURNING id, auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min`
+         RETURNING id, auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled`
       )
       .get(
         d.autoRollover !== undefined
@@ -338,7 +347,16 @@ router.patch("/settings", (req, res) => {
         d.defaultPriority ?? current.default_priority,
         d.defaultEstimateMin !== undefined
           ? d.defaultEstimateMin
-          : current.default_estimate_min
+          : current.default_estimate_min,
+        d.notificationsEnabled !== undefined
+          ? d.notificationsEnabled
+            ? 1
+            : 0
+          : current.notifications_enabled === undefined
+            ? 1
+            : current.notifications_enabled
+              ? 1
+              : 0
       ) as unknown as TodoSettingsRow;
 
     res.json(formatSettings(updated));
@@ -373,15 +391,15 @@ router.post("/templates", (req, res) => {
     return;
   }
 
-  const { title, description, priority, estimateMin, days, enabled } =
+  const { title, description, priority, estimateMin, days, enabled, reminderTime } =
     parsed.data;
   const uniqueDays = [...new Set(days)].sort((a, b) => a - b);
 
   try {
     const row = getDb()
       .prepare(
-        `INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled, reminder_time)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          RETURNING ${TEMPLATE_COLUMNS}`
       )
       .get(
@@ -390,7 +408,8 @@ router.post("/templates", (req, res) => {
         priority,
         estimateMin ?? null,
         JSON.stringify(uniqueDays),
-        enabled ? 1 : 0
+        enabled ? 1 : 0,
+        reminderTime ?? null
       ) as unknown as TodoTemplateRow | undefined;
 
     if (!row) {
@@ -440,7 +459,7 @@ router.patch("/templates/:id", (req, res) => {
     const updated = db
       .prepare(
         `UPDATE todo_templates
-         SET title = ?, description = ?, priority = ?, estimate_min = ?, days_json = ?, enabled = ?
+         SET title = ?, description = ?, priority = ?, estimate_min = ?, days_json = ?, enabled = ?, reminder_time = ?
          WHERE id = ?
          RETURNING ${TEMPLATE_COLUMNS}`
       )
@@ -457,6 +476,9 @@ router.patch("/templates/:id", (req, res) => {
           : existing.enabled
             ? 1
             : 0,
+        d.reminderTime !== undefined
+          ? d.reminderTime
+          : existing.reminder_time ?? null,
         id
       ) as unknown as TodoTemplateRow;
 
@@ -510,8 +532,8 @@ router.post("/sync-daily", (req, res) => {
         .all() as unknown as TodoTemplateRow[];
 
       const insertStmt = db.prepare(
-        `INSERT OR IGNORE INTO todos (title, description, status, priority, due_label, estimate_min, template_id, template_date)
-         VALUES (?, ?, 'todo', ?, ?, ?, ?, ?)`
+        `INSERT OR IGNORE INTO todos (title, description, status, priority, due_label, estimate_min, template_id, template_date, reminder_time)
+         VALUES (?, ?, 'todo', ?, ?, ?, ?, ?, ?)`
       );
 
       let createdCount = 0;
@@ -525,7 +547,8 @@ router.post("/sync-daily", (req, res) => {
           todayIso,
           tpl.estimate_min ?? null,
           tpl.id,
-          todayIso
+          todayIso,
+          tpl.reminder_time ?? null
         );
         createdCount += Number(info.changes);
       }
@@ -640,13 +663,14 @@ router.post("/", (req, res) => {
     dueLabel,
     pinned,
     estimateMin,
+    reminderTime,
   } = parsed.data;
 
   try {
     const row = getDb()
       .prepare(
-        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, reminder_time)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING ${SELECT_COLUMNS}`
       )
       .get(
@@ -657,7 +681,8 @@ router.post("/", (req, res) => {
         JSON.stringify(tags),
         dueLabel,
         pinned ? 1 : 0,
-        estimateMin ?? null
+        estimateMin ?? null,
+        reminderTime ?? null
       ) as unknown as TodoRow | undefined;
 
     if (!row) {
@@ -708,12 +733,16 @@ router.patch("/:id", (req, res) => {
     data.pinned !== undefined ? (data.pinned ? 1 : 0) : existing.pinned ? 1 : 0;
   const nextEstimate =
     data.estimateMin !== undefined ? data.estimateMin : existing.estimate_min;
+  const nextReminderTime =
+    data.reminderTime !== undefined
+      ? data.reminderTime
+      : existing.reminder_time ?? null;
 
   try {
     const updated = db
       .prepare(
         `UPDATE todos
-         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?
+         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?, reminder_time = ?
          WHERE id = ?
          RETURNING ${SELECT_COLUMNS}`
       )
@@ -726,6 +755,7 @@ router.patch("/:id", (req, res) => {
         nextDueLabel,
         nextPinned,
         nextEstimate ?? null,
+        nextReminderTime,
         id
       ) as unknown as TodoRow | undefined;
 

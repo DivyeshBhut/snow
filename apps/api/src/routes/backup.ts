@@ -51,6 +51,11 @@ const backupTodoSchema = z.object({
   dueLabel: z.string().trim().max(40).optional().default(""),
   pinned: z.boolean().optional().default(false),
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
+  reminderTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
+    .nullable()
+    .optional(),
   templateTitle: z.string().trim().min(1).max(200).nullable().optional(),
   templateDate: z
     .string()
@@ -66,6 +71,11 @@ const backupTodoTemplateSchema = z.object({
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
   days: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
   enabled: z.boolean().optional().default(true),
+  reminderTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
+    .nullable()
+    .optional(),
 });
 
 const backupTodoSettingsSchema = z.object({
@@ -76,6 +86,7 @@ const backupTodoSettingsSchema = z.object({
   dailyCapacityMin: z.number().int().positive().max(1440).nullable().optional(),
   defaultPriority: z.enum(["high", "medium", "low"]).optional(),
   defaultEstimateMin: z.number().int().positive().max(1440).nullable().optional(),
+  notificationsEnabled: z.boolean().optional(),
 });
 
 const backupFixtureFileSchema = z.object({
@@ -151,12 +162,19 @@ router.get("/", (_req, res) => {
     >;
     const todoTemplates = db
       .prepare(
-        "SELECT id, title, description, priority, estimate_min, days_json, enabled FROM todo_templates ORDER BY position ASC, id ASC"
+        "SELECT id, title, description, priority, estimate_min, days_json, enabled, reminder_time FROM todo_templates ORDER BY position ASC, id ASC"
       )
       .all() as Array<
       Pick<
         TodoTemplateRow,
-        "id" | "title" | "description" | "priority" | "estimate_min" | "days_json" | "enabled"
+        | "id"
+        | "title"
+        | "description"
+        | "priority"
+        | "estimate_min"
+        | "days_json"
+        | "enabled"
+        | "reminder_time"
       >
     >;
     const templateTitleById = new Map<number, string>();
@@ -166,7 +184,7 @@ router.get("/", (_req, res) => {
 
     const todos = db
       .prepare(
-        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date FROM todos ORDER BY position ASC, id DESC"
+        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time FROM todos ORDER BY position ASC, id DESC"
       )
       .all() as Array<
       Pick<
@@ -181,11 +199,12 @@ router.get("/", (_req, res) => {
         | "estimate_min"
         | "template_id"
         | "template_date"
+        | "reminder_time"
       >
     >;
     const todoSettings = db
       .prepare(
-        "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min FROM todo_settings WHERE id = 1"
+        "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled FROM todo_settings WHERE id = 1"
       )
       .get() as unknown as Omit<TodoSettingsRow, "id"> | undefined;
 
@@ -254,6 +273,7 @@ router.get("/", (_req, res) => {
         dueLabel: t.due_label,
         pinned: Boolean(t.pinned),
         estimateMin: t.estimate_min ?? null,
+        reminderTime: t.reminder_time ?? null,
         templateTitle:
           t.template_id !== null && t.template_id !== undefined
             ? templateTitleById.get(Number(t.template_id)) ?? null
@@ -277,6 +297,7 @@ router.get("/", (_req, res) => {
           estimateMin: tpl.estimate_min ?? null,
           days,
           enabled: Boolean(tpl.enabled),
+          reminderTime: tpl.reminder_time ?? null,
         };
       }),
       ...(todoSettings
@@ -291,6 +312,10 @@ router.get("/", (_req, res) => {
               dailyCapacityMin: todoSettings.daily_capacity_min ?? null,
               defaultPriority: todoSettings.default_priority,
               defaultEstimateMin: todoSettings.default_estimate_min ?? null,
+              notificationsEnabled:
+                todoSettings.notifications_enabled === undefined
+                  ? true
+                  : Boolean(todoSettings.notifications_enabled),
             },
           }
         : {}),
@@ -474,7 +499,7 @@ router.post("/import", (req, res) => {
       const incomingTemplates = backup.todoTemplates ?? [];
       if (incomingTemplates.length > 0) {
         const insertTpl = db.prepare(
-          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
+          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled, reminder_time) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"
         );
         for (const tpl of incomingTemplates) {
           if (mode === "merge" && templateIdByTitle.has(tpl.title)) continue;
@@ -484,7 +509,8 @@ router.post("/import", (req, res) => {
             tpl.priority,
             tpl.estimateMin ?? null,
             JSON.stringify(tpl.days ?? [0, 1, 2, 3, 4, 5, 6]),
-            tpl.enabled ? 1 : 0
+            tpl.enabled ? 1 : 0,
+            tpl.reminderTime ?? null
           ) as { id: number } | undefined;
           if (inserted) {
             templateIdByTitle.set(tpl.title, Number(inserted.id));
@@ -520,7 +546,7 @@ router.post("/import", (req, res) => {
           nextTodoPos = posRow?.next_pos ?? 0;
         }
         const insertTodo = db.prepare(
-          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         for (const todo of incomingTodos) {
           const linkedTemplateId = todo.templateTitle
@@ -553,7 +579,8 @@ router.post("/import", (req, res) => {
             todo.estimateMin ?? null,
             nextTodoPos + importedTodos,
             linkedTemplateId,
-            templateDate
+            templateDate,
+            todo.reminderTime ?? null
           );
           importedTodos += 1;
         }
@@ -564,12 +591,12 @@ router.post("/import", (req, res) => {
         db.prepare("INSERT OR IGNORE INTO todo_settings (id) VALUES (1)").run();
         const cur = db
           .prepare(
-            "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min FROM todo_settings WHERE id = 1"
+            "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled FROM todo_settings WHERE id = 1"
           )
           .get() as unknown as Omit<TodoSettingsRow, "id">;
         db.prepare(
           `UPDATE todo_settings
-           SET auto_rollover = ?, default_view = ?, week_start = ?, hide_weekends = ?, daily_capacity_min = ?, default_priority = ?, default_estimate_min = ?
+           SET auto_rollover = ?, default_view = ?, week_start = ?, hide_weekends = ?, daily_capacity_min = ?, default_priority = ?, default_estimate_min = ?, notifications_enabled = ?
            WHERE id = 1`
         ).run(
           s.autoRollover !== undefined
@@ -594,7 +621,16 @@ router.post("/import", (req, res) => {
           s.defaultPriority ?? cur.default_priority,
           s.defaultEstimateMin !== undefined
             ? s.defaultEstimateMin
-            : cur.default_estimate_min
+            : cur.default_estimate_min,
+          s.notificationsEnabled !== undefined
+            ? s.notificationsEnabled
+              ? 1
+              : 0
+            : cur.notifications_enabled === undefined
+              ? 1
+              : cur.notifications_enabled
+                ? 1
+                : 0
         );
       }
 

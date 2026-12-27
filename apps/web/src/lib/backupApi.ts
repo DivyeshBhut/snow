@@ -38,6 +38,7 @@ export const backupDataSchema = z.object({
         dueLabel: z.string().optional().default(""),
         pinned: z.boolean().optional().default(false),
         estimateMin: z.number().int().positive().nullable().optional(),
+        reminderTime: z.string().nullable().optional(),
         templateTitle: z.string().nullable().optional(),
         templateDate: z.string().nullable().optional(),
       })
@@ -52,6 +53,7 @@ export const backupDataSchema = z.object({
         estimateMin: z.number().int().positive().nullable().optional(),
         days: z.array(z.number().int().min(0).max(6)).optional(),
         enabled: z.boolean().optional().default(true),
+        reminderTime: z.string().nullable().optional(),
       })
     )
     .optional(),
@@ -64,6 +66,7 @@ export const backupDataSchema = z.object({
       dailyCapacityMin: z.number().int().positive().nullable().optional(),
       defaultPriority: z.enum(["high", "medium", "low"]).optional(),
       defaultEstimateMin: z.number().int().positive().nullable().optional(),
+      notificationsEnabled: z.boolean().optional(),
     })
     .optional(),
   fixtureProfiles: z

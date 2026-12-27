@@ -75,6 +75,7 @@ export interface TodoRow {
   estimate_min: number | null;
   template_id?: TodoTemplateId | null;
   template_date?: string | null;
+  reminder_time?: string | null;
   created_at: string;
 }
 
@@ -87,6 +88,7 @@ export interface TodoTemplateRow {
   days_json: string;
   enabled: number | boolean;
   position: number;
+  reminder_time?: string | null;
   created_at: string;
 }
 
@@ -99,6 +101,7 @@ export interface TodoSettingsRow {
   daily_capacity_min: number | null;
   default_priority: string;
   default_estimate_min: number | null;
+  notifications_enabled?: number | boolean;
 }
 
 export interface Migration {
@@ -226,6 +229,15 @@ export const migrations: Migration[] = [
       `CREATE UNIQUE INDEX IF NOT EXISTS todos_template_date_unique_idx
         ON todos (template_id, template_date)
         WHERE template_id IS NOT NULL AND template_date IS NOT NULL;`,
+    ],
+  },
+  {
+    version: 5,
+    name: "todo_reminders",
+    statements: [
+      `ALTER TABLE todos ADD COLUMN reminder_time TEXT;`,
+      `ALTER TABLE todo_templates ADD COLUMN reminder_time TEXT;`,
+      `ALTER TABLE todo_settings ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;`,
     ],
   },
 ];

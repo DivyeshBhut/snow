@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { ArrowRight, Check, Flame, Plus, Trash2 } from "lucide-react";
 import { formatDuration } from "@/lib/duration";
 import type { TodoId } from "@/lib/ids";
-import type { Todo, TodoPriority, TodoStatus } from "@/lib/todosApi";
+import { getRecurringOccurrencesForDay } from "@/lib/todoRecurring";
+import type { Todo, TodoPriority, TodoStatus, TodoTemplate } from "@/lib/todosApi";
 import { cn } from "@/lib/utils";
 
 interface TodoCalendarViewProps {
   todos: Todo[];
+  templates?: TodoTemplate[];
   weekStart: Date;
   hideWeekends?: boolean;
   dailyCapacityMin?: number | null;
@@ -95,6 +97,7 @@ function resolveTaskIso(
 
 export function TodoCalendarView({
   todos,
+  templates = [],
   weekStart,
   hideWeekends = false,
   dailyCapacityMin = null,
@@ -171,13 +174,45 @@ export function TodoCalendarView({
 
   const tasksByDate = useMemo(() => {
     const map = new Map<string, Todo[]>();
+    const materialized = new Set<string>();
     for (const day of days) {
       map.set(day.iso, []);
     }
     for (const todo of todos) {
+      if (todo.templateId && todo.templateDate) {
+        materialized.add(`${todo.templateId}:${todo.templateDate}`);
+      }
       const iso = resolveTaskIso(todo, todayIso, tomorrowIso);
       if (iso && map.has(iso)) {
         map.get(iso)!.push(todo);
+      }
+    }
+    for (const day of days) {
+      const pending = getRecurringOccurrencesForDay(
+        templates,
+        day.iso,
+        day.date.getDay(),
+        materialized,
+        todayIso
+      );
+      for (const tpl of pending) {
+        map.get(day.iso)!.push({
+          id: -tpl.id as TodoId,
+          title: tpl.title,
+          description: tpl.description,
+          status: "todo",
+          priority: tpl.priority,
+          tags: [],
+          dueLabel: day.iso,
+          pinned: false,
+          position: Number.MAX_SAFE_INTEGER,
+          estimateMin: tpl.estimateMin,
+          templateId: tpl.id,
+          templateDate: day.iso,
+          reminderTime: tpl.reminderTime,
+          streak: tpl.streak,
+          createdAt: "",
+        });
       }
     }
     for (const list of map.values()) {
@@ -193,7 +228,7 @@ export function TodoCalendarView({
       });
     }
     return map;
-  }, [todos, days, todayIso, tomorrowIso]);
+  }, [todos, templates, days, todayIso, tomorrowIso]);
 
   async function submitAdd(iso: string) {
     const title = draft.trim();
@@ -209,6 +244,7 @@ export function TodoCalendarView({
   }
 
   function handleDragStart(event: DragEvent<HTMLElement>, id: TodoId) {
+    if (id < 0) return;
     setDraggedId(id);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", String(id));
@@ -235,7 +271,7 @@ export function TodoCalendarView({
     event.stopPropagation();
     const rawId = draggedId ?? Number(event.dataTransfer.getData("text/plain"));
     const dragged = todos.find((t) => t.id === rawId);
-    if (dragged && dragged.id !== targetTask.id) {
+    if (dragged && dragged.id !== targetTask.id && targetTask.id > 0) {
       const rect = event.currentTarget.getBoundingClientRect();
       const position: "before" | "after" =
         event.clientY < rect.top + rect.height / 2 ? "before" : "after";
@@ -361,6 +397,7 @@ export function TodoCalendarView({
                     {dayTasks.map((task) => {
                       const isDone = task.status === "done";
                       const isDoing = task.status === "in-progress";
+                      const isPreview = task.id < 0;
                       const showBefore =
                         dropHint?.id === task.id &&
                         dropHint.position === "before";
@@ -370,13 +407,13 @@ export function TodoCalendarView({
 
                       return (
                         <li
-                          key={task.id}
-                          draggable
+                          key={`${day.iso}-${task.id}`}
+                          draggable={!isPreview}
                           onDragStart={(e) => handleDragStart(e, task.id)}
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (draggedId === task.id) return;
+                            if (isPreview || draggedId === task.id) return;
                             const rect =
                               e.currentTarget.getBoundingClientRect();
                             const position: "before" | "after" =
@@ -403,7 +440,10 @@ export function TodoCalendarView({
                           }}
                           onClick={() => onEditTodo(task)}
                           className={cn(
-                            "group relative -mx-3 flex cursor-grab items-center gap-3.5 rounded-lg px-3 py-3 transition-colors hover:bg-muted/35 active:cursor-grabbing",
+                            "group relative -mx-3 flex items-center gap-3.5 rounded-lg px-3 py-3 transition-colors hover:bg-muted/35",
+                            isPreview
+                              ? "cursor-pointer"
+                              : "cursor-grab active:cursor-grabbing",
                             draggedId === task.id && "opacity-40"
                           )}
                         >
@@ -459,6 +499,11 @@ export function TodoCalendarView({
                               >
                                 {task.title}
                               </p>
+                              {isPreview && (
+                                <span className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  Daily
+                                </span>
+                              )}
                               {task.streak > 0 && (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
                                   <Flame className="size-2.5" />
@@ -485,31 +530,33 @@ export function TodoCalendarView({
                               </span>
                             )}
 
-                            <div className="hidden items-center gap-1 group-hover:flex">
-                              <button
-                                type="button"
-                                title="Move to next day"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onMoveToDate(task, addDaysIso(day.iso, 1));
-                                }}
-                                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                              >
-                                Next day
-                                <ArrowRight className="size-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="Delete task"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onDeleteRequest(task);
-                                }}
-                                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </div>
+                            {!isPreview && (
+                              <div className="hidden items-center gap-1 group-hover:flex">
+                                <button
+                                  type="button"
+                                  title="Move to next day"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onMoveToDate(task, addDaysIso(day.iso, 1));
+                                  }}
+                                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  Next day
+                                  <ArrowRight className="size-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Delete task"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteRequest(task);
+                                  }}
+                                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </li>
                       );

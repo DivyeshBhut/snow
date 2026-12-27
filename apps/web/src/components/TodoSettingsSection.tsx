@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ReminderTimePicker } from "@/components/ui/reminder-time-picker";
 import {
   Select,
   SelectContent,
@@ -160,6 +161,7 @@ export function TodoSettingsSection() {
     dailyCapacityMin: null,
     defaultPriority: "medium",
     defaultEstimateMin: null,
+    notificationsEnabled: true,
   });
   const [templates, setTemplates] = useState<TodoTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -172,6 +174,7 @@ export function TodoSettingsSection() {
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TodoPriority>("medium");
   const [estimateDraft, setEstimateDraft] = useState("");
+  const [reminderTime, setReminderTime] = useState("");
   const [days, setDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TodoTemplate | null>(null);
@@ -249,6 +252,7 @@ export function TodoSettingsSection() {
         ? formatDuration(settings.defaultEstimateMin)
         : ""
     );
+    setReminderTime("");
     setDays([0, 1, 2, 3, 4, 5, 6]);
     setDialogOpen(true);
   }
@@ -259,6 +263,7 @@ export function TodoSettingsSection() {
     setDescription(tpl.description);
     setPriority(tpl.priority);
     setEstimateDraft(tpl.estimateMin ? formatDuration(tpl.estimateMin) : "");
+    setReminderTime(tpl.reminderTime ?? "");
     setDays(tpl.days);
     setDialogOpen(true);
   }
@@ -285,6 +290,7 @@ export function TodoSettingsSection() {
           priority,
           estimateMin,
           days,
+          reminderTime: reminderTime || null,
         });
         setTemplates((prev) =>
           prev.map((t) => (t.id === editing.id ? updated : t))
@@ -297,6 +303,7 @@ export function TodoSettingsSection() {
           estimateMin,
           days,
           enabled: true,
+          reminderTime: reminderTime || null,
         });
         setTemplates((prev) => [...prev, created]);
       }
@@ -334,6 +341,35 @@ export function TodoSettingsSection() {
     } catch {
       setTemplates((prev) => [...prev, tpl]);
       toast.error("Failed to delete daily task");
+    }
+  }
+
+  async function sendTestNotification() {
+    const title = "Snow test notification";
+    const body = "Task notifications are working.";
+    try {
+      if (window.desktopApi) {
+        const sent = await window.desktopApi.showNotification(title, body);
+        if (sent) toast.success("Test notification sent");
+        else toast.error("Notifications are not supported on this system");
+        return;
+      }
+      if (typeof Notification === "undefined") {
+        toast.error("Notifications are not supported here");
+        return;
+      }
+      let permission = Notification.permission;
+      if (permission === "default") {
+        permission = await Notification.requestPermission();
+      }
+      if (permission !== "granted") {
+        toast.error("Notification permission denied");
+        return;
+      }
+      new Notification(title, { body });
+      toast.success("Test notification sent");
+    } catch {
+      toast.error("Failed to show test notification");
     }
   }
 
@@ -408,6 +444,7 @@ export function TodoSettingsSection() {
                       {tpl.estimateMin
                         ? ` · ${formatDuration(tpl.estimateMin)}`
                         : ""}
+                      {tpl.reminderTime ? ` · Reminder ${tpl.reminderTime}` : ""}
                     </p>
                   </div>
                 </div>
@@ -501,6 +538,36 @@ export function TodoSettingsSection() {
               checked={settings.hideWeekends}
               onChange={(hideWeekends) => void patchSettings({ hideWeekends })}
             />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">
+                Task notifications
+              </div>
+              <div className="mt-0.5 text-xs text-muted-foreground">
+                Show a Windows notification when a task with a reminder time is
+                due. Works while Snow is open or in the tray.
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void sendTestNotification()}
+                className="h-7 px-2.5 text-xs"
+              >
+                Test
+              </Button>
+              <Toggle
+                label="Task notifications"
+                checked={settings.notificationsEnabled}
+                onChange={(notificationsEnabled) =>
+                  void patchSettings({ notificationsEnabled })
+                }
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -672,6 +739,15 @@ export function TodoSettingsSection() {
                   placeholder="15m or 1h 30m"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="tpl-reminder">Reminder time</Label>
+              <ReminderTimePicker
+                id="tpl-reminder"
+                value={reminderTime}
+                onChange={setReminderTime}
+              />
             </div>
 
             <div className="space-y-2">

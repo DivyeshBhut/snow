@@ -41,6 +41,7 @@ import {
 import { DueDatePicker, formatDueLabel } from "@/components/ui/due-date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ReminderTimePicker } from "@/components/ui/reminder-time-picker";
 import {
   Select,
   SelectContent,
@@ -55,6 +56,7 @@ import {
   createTodo,
   deleteTodo,
   getTodoSettings,
+  listTodoTemplates,
   listTodos,
   reorderTodos,
   rolloverTodos,
@@ -64,6 +66,7 @@ import {
   type TodoPriority,
   type TodoSettings,
   type TodoStatus,
+  type TodoTemplate,
   type UpdateTodoInput,
 } from "@/lib/todosApi";
 import { cn } from "@/lib/utils";
@@ -119,6 +122,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
   const [todos, setTodos] = useState<Todo[]>([]);
+  const [templates, setTemplates] = useState<TodoTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<TodoSettings>({
     autoRollover: false,
@@ -128,6 +132,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
     dailyCapacityMin: null,
     defaultPriority: "medium",
     defaultEstimateMin: null,
+    notificationsEnabled: true,
   });
   const [viewMode, setViewMode] = useState<"board" | "calendar">("board");
   const [weekStart, setWeekStart] = useState<Date>(() =>
@@ -145,6 +150,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
   const [formPriority, setFormPriority] = useState<TodoPriority>("high");
   const [formDueLabel, setFormDueLabel] = useState("Today");
   const [formEstimate, setFormEstimate] = useState("");
+  const [formReminderTime, setFormReminderTime] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Todo | null>(null);
 
@@ -155,9 +161,10 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
 
     (async () => {
       try {
-        const [loadedSettings, syncRes] = await Promise.all([
+        const [loadedSettings, syncRes, loadedTemplates] = await Promise.all([
           getTodoSettings().catch(() => null),
           syncDailyTodos(todayIso).catch(() => null),
+          listTodoTemplates().catch(() => []),
         ]);
         const rows = await listTodos();
         if (cancelled) return;
@@ -166,6 +173,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
           setViewMode(loadedSettings.defaultView);
           setWeekStart(getStartOfWeek(new Date(), loadedSettings.weekStart));
         }
+        setTemplates(loadedTemplates);
         setTodos(rows);
         if (syncRes && syncRes.createdCount > 0) {
           toast.success(
@@ -225,7 +233,28 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
         ? formatDuration(settings.defaultEstimateMin)
         : ""
     );
+    setFormReminderTime("");
     setDialogOpen(true);
+  }
+
+  async function materializePreviewTodo(todo: Todo): Promise<Todo | null> {
+    if (todo.id > 0) return todo;
+    if (!todo.templateDate) return null;
+    try {
+      await syncDailyTodos(todo.templateDate);
+      const rows = await listTodos();
+      setTodos(rows);
+      return (
+        rows.find(
+          (row) =>
+            row.templateId === todo.templateId &&
+            row.templateDate === todo.templateDate
+        ) ?? null
+      );
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to create daily task"));
+      return null;
+    }
   }
 
   function openEditDialog(todo: Todo) {
@@ -236,6 +265,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
     setFormPriority(todo.priority);
     setFormDueLabel(todo.dueLabel);
     setFormEstimate(todo.estimateMin ? formatDuration(todo.estimateMin) : "");
+    setFormReminderTime(todo.reminderTime ?? "");
     setDialogOpen(true);
   }
 
@@ -269,6 +299,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
       priority: formPriority,
       dueLabel: formDueLabel.trim(),
       estimateMin,
+      reminderTime: formReminderTime || null,
     };
 
     try {
@@ -525,6 +556,7 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
       ) : viewMode === "calendar" ? (
         <TodoCalendarView
           todos={todos}
+          templates={templates}
           weekStart={weekStart}
           hideWeekends={settings.hideWeekends}
           dailyCapacityMin={settings.dailyCapacityMin}
@@ -543,14 +575,24 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
               toast.error(getErrorMessage(err, "Failed to add task"));
             }
           }}
-          onEditTodo={openEditDialog}
-          onToggleDone={(todo) =>
-            handleMoveTask(todo, todo.status === "done" ? "todo" : "done")
-          }
-          onDeleteRequest={(todo) => setDeleteTarget(todo)}
+          onEditTodo={(todo) => {
+            void materializePreviewTodo(todo).then((real) => {
+              if (real) openEditDialog(real);
+            });
+          }}
+          onToggleDone={(todo) => {
+            void materializePreviewTodo(todo).then((real) => {
+              if (real) {
+                handleMoveTask(real, real.status === "done" ? "todo" : "done");
+              }
+            });
+          }}
+          onDeleteRequest={(todo) => {
+            if (todo.id > 0) setDeleteTarget(todo);
+          }}
           onMoveToDate={(todo, isoDate, status) => {
             const nextStatus = status ?? todo.status;
-            if (todo.dueLabel !== isoDate || todo.status !== nextStatus) {
+            if (todo.id > 0 && (todo.dueLabel !== isoDate || todo.status !== nextStatus)) {
               void applyUpdate(todo.id, {
                 dueLabel: isoDate,
                 status: nextStatus,
@@ -836,6 +878,15 @@ export function TodoPage({ onOpenMobileNav }: TodoPageProps) {
                   placeholder="15m or 1h 30m"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="todo-form-reminder">Reminder time</Label>
+              <ReminderTimePicker
+                id="todo-form-reminder"
+                value={formReminderTime}
+                onChange={setFormReminderTime}
+              />
             </div>
           </div>
 

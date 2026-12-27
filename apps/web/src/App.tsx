@@ -13,6 +13,12 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isActiveMenu, parseMenuHash } from "@/lib/menu";
 import { readStoredString, writeStoredValue } from "@/lib/storage";
+import { getDueReminder } from "@/lib/todoReminders";
+import {
+  getTodoSettings,
+  listTodos,
+  syncDailyTodos,
+} from "@/lib/todosApi";
 import { cn } from "@/lib/utils";
 
 const JsonDiffPage = lazy(() =>
@@ -202,6 +208,73 @@ export function App() {
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let checking = false;
+
+    async function showNotification(title: string, body: string) {
+      if (window.desktopApi) {
+        return window.desktopApi.showNotification(title, body);
+      }
+      if (typeof Notification === "undefined") return false;
+      let permission = Notification.permission;
+      if (permission === "default") {
+        permission = await Notification.requestPermission();
+      }
+      if (permission !== "granted") return false;
+      new Notification(title, { body });
+      return true;
+    }
+
+    async function checkReminders() {
+      if (checking || cancelled) return;
+      checking = true;
+      try {
+        const now = new Date();
+        const settings = await getTodoSettings();
+        if (cancelled || !settings.notificationsEnabled) return;
+
+        const todayIso = `${now.getFullYear()}-${String(
+          now.getMonth() + 1
+        ).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        if (readStoredString("utility.todoSyncDate") !== todayIso) {
+          await syncDailyTodos(todayIso).catch(() => null);
+          writeStoredValue("utility.todoSyncDate", todayIso);
+        }
+
+        const todos = await listTodos();
+        if (cancelled) return;
+        for (const todo of todos) {
+          const due = getDueReminder(todo, now);
+          if (!due) continue;
+          const storageKey = `utility.notified.${due.key}`;
+          if (readStoredString(storageKey)) continue;
+          let sent = false;
+          try {
+            sent = await showNotification(
+              due.title,
+              `Due now${due.time ? ` · ${due.time}` : ""}`
+            );
+          } catch {
+            sent = false;
+          }
+          if (sent) writeStoredValue(storageKey, "1");
+        }
+      } catch {
+        // API not ready yet; retry on next tick
+      } finally {
+        checking = false;
+      }
+    }
+
+    void checkReminders();
+    const timer = window.setInterval(() => void checkReminders(), 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, []);
 
   return (

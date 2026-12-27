@@ -4,6 +4,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Notification,
   screen,
   shell,
   Tray,
@@ -37,6 +38,7 @@ let apiHandle: ApiServerHandle | null = null;
 let apiBaseUrl = "";
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let desktopPrefs: DesktopPrefs = { closeToTray: true, openAtLogin: false };
+const activeNotifications = new Set<Notification>();
 
 const TRAY_ICON_DATA_URL =
   "data:image/svg+xml;base64," +
@@ -352,6 +354,44 @@ ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
   return desktopPrefs;
 });
 
+ipcMain.handle("notifications:show", (_event, rawPayload: unknown) => {
+  if (!Notification.isSupported()) return false;
+  const payload =
+    rawPayload && typeof rawPayload === "object"
+      ? (rawPayload as { title?: unknown; body?: unknown })
+      : {};
+  const title =
+    typeof payload.title === "string" && payload.title.trim()
+      ? payload.title.trim().slice(0, 120)
+      : "Snow";
+  const body =
+    typeof payload.body === "string" ? payload.body.slice(0, 500) : "";
+  const iconPath = getWindowIconPath();
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    const notification = new Notification({
+      title,
+      body,
+      ...(iconPath ? { icon: iconPath } : {}),
+    });
+    activeNotifications.add(notification);
+    notification.on("click", () => showMainWindow());
+    notification.on("show", () => finish(true));
+    notification.on("failed", () => {
+      activeNotifications.delete(notification);
+      finish(false);
+    });
+    notification.on("close", () => activeNotifications.delete(notification));
+    notification.show();
+    setTimeout(() => finish(false), 5000);
+  });
+});
+
 ipcMain.handle("window:quit", () => {
   isQuitting = true;
   saveWindowStateNow();
@@ -367,6 +407,9 @@ if (!gotLock) {
   });
 
   void app.whenReady().then(async () => {
+    if (process.platform === "win32") {
+      app.setAppUserModelId("com.snow.desktop");
+    }
     loadDesktopPrefs();
     await startLocalApi();
     createWindow();
