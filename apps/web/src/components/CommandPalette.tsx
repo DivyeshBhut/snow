@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CheckSquare,
   ExternalLink,
   FileJson,
   Folder,
@@ -105,6 +106,14 @@ export function CommandPalette({
         keywords: "json diff compare format",
         icon: FileJson,
         onSelect: () => closeAndRun(() => onSelectMenu("json-diff")),
+      },
+      {
+        id: "page-todo",
+        group: "Pages",
+        label: "Go to Todo",
+        keywords: "todo tasks kanban board daily focus",
+        icon: CheckSquare,
+        onSelect: () => closeAndRun(() => onSelectMenu("todo")),
       },
       {
         id: "page-settings",

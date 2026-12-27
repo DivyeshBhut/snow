@@ -10,6 +10,7 @@ import backupRouter from "./routes/backup.js";
 import fixturesRouter from "./routes/fixtures.js";
 import linksRouter from "./routes/links.js";
 import serversRouter, { abortActiveRun } from "./routes/servers.js";
+import todosRouter from "./routes/todos.js";
 
 export interface StartApiServerOptions {
   host?: string;
@@ -69,6 +70,7 @@ export async function startApiServer(
   app.use("/api/servers", serversRouter);
   app.use("/api/backup", backupRouter);
   app.use("/api/fixtures", fixturesRouter);
+  app.use("/api/todos", todosRouter);
 
   if (options.serveWebDir) {
     const indexHtml = path.join(options.serveWebDir, "index.html");

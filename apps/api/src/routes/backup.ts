@@ -1,10 +1,16 @@
 import { Router } from "express";
 import { z } from "zod";
+import { encryptSecret } from "../crypto.js";
 import {
   getDb,
   withTransaction,
+  type FixtureFileRow,
+  type FixtureProfileRow,
   type LinkRow,
   type ServerRow,
+  type TodoRow,
+  type TodoSettingsRow,
+  type TodoTemplateRow,
 } from "../db.js";
 import { logError } from "../logger.js";
 
@@ -24,7 +30,7 @@ const backupServerSchema = z.object({
     .trim()
     .min(1)
     .max(255)
-    .regex(/^[A-Za-z0-9._:-]+$/, "Invalid host"),
+    .regex(/^[A-Za-z0-9._:[\]-]+$/, "Invalid host"),
   port: z.number().int().min(1).max(65535).optional().default(22),
   username: z
     .string()
@@ -33,7 +39,69 @@ const backupServerSchema = z.object({
     .max(64)
     .regex(/^[A-Za-z0-9._-]+$/, "Invalid username"),
   identityFile: z.string().trim().max(500).optional().default(""),
-  commands: z.string().trim().min(1).max(20000),
+  commands: z.string().trim().min(1).max(100_000),
+});
+
+const backupTodoSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional().default(""),
+  status: z.enum(["todo", "in-progress", "done"]).optional().default("todo"),
+  priority: z.enum(["high", "medium", "low"]).optional().default("medium"),
+  tags: z.array(z.string().trim().min(1).max(32)).max(12).optional().default([]),
+  dueLabel: z.string().trim().max(40).optional().default(""),
+  pinned: z.boolean().optional().default(false),
+  estimateMin: z.number().int().positive().max(1440).nullable().optional(),
+  templateTitle: z.string().trim().min(1).max(200).nullable().optional(),
+  templateDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+});
+
+const backupTodoTemplateSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional().default(""),
+  priority: z.enum(["high", "medium", "low"]).optional().default("medium"),
+  estimateMin: z.number().int().positive().max(1440).nullable().optional(),
+  days: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+  enabled: z.boolean().optional().default(true),
+});
+
+const backupTodoSettingsSchema = z.object({
+  autoRollover: z.boolean().optional(),
+  defaultView: z.enum(["board", "calendar"]).optional(),
+  weekStart: z.enum(["monday", "sunday"]).optional(),
+  hideWeekends: z.boolean().optional(),
+  dailyCapacityMin: z.number().int().positive().max(1440).nullable().optional(),
+  defaultPriority: z.enum(["high", "medium", "low"]).optional(),
+  defaultEstimateMin: z.number().int().positive().max(1440).nullable().optional(),
+});
+
+const backupFixtureFileSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  relativePath: z.string().trim().min(1).max(1000),
+  content: z.string().max(5_000_000),
+});
+
+const backupFixtureProfileSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  method: z.enum(["GET", "POST"]).optional().default("GET"),
+  urlTemplate: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .refine(
+      (val) => val.startsWith("http://") || val.startsWith("https://"),
+      "Endpoint URL must start with http:// or https://"
+    ),
+  bodyTemplate: z
+    .string()
+    .max(20_000)
+    .optional()
+    .default('{"requestId":"{{requestId}}"}'),
+  files: z.array(backupFixtureFileSchema).max(2000).optional().default([]),
 });
 
 export const importSchema = z.object({
@@ -43,8 +111,22 @@ export const importSchema = z.object({
     linkCategories: z.array(z.string().trim().min(1).max(40)).max(200).optional(),
     links: z.array(backupLinkSchema).max(2000).default([]),
     servers: z.array(backupServerSchema).max(500).default([]),
+    todos: z.array(backupTodoSchema).max(2000).optional(),
+    todoTemplates: z.array(backupTodoTemplateSchema).max(200).optional(),
+    todoSettings: backupTodoSettingsSchema.optional(),
+    fixtureProfiles: z.array(backupFixtureProfileSchema).max(200).optional(),
   }),
 });
+
+function safeParseStringArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
 
 router.get("/", (_req, res) => {
   try {
@@ -67,9 +149,86 @@ router.get("/", (_req, res) => {
         "name" | "host" | "port" | "username" | "identity_file" | "commands"
       >
     >;
+    const todoTemplates = db
+      .prepare(
+        "SELECT id, title, description, priority, estimate_min, days_json, enabled FROM todo_templates ORDER BY position ASC, id ASC"
+      )
+      .all() as Array<
+      Pick<
+        TodoTemplateRow,
+        "id" | "title" | "description" | "priority" | "estimate_min" | "days_json" | "enabled"
+      >
+    >;
+    const templateTitleById = new Map<number, string>();
+    for (const tpl of todoTemplates) {
+      templateTitleById.set(Number(tpl.id), tpl.title);
+    }
+
+    const todos = db
+      .prepare(
+        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date FROM todos ORDER BY position ASC, id DESC"
+      )
+      .all() as Array<
+      Pick<
+        TodoRow,
+        | "title"
+        | "description"
+        | "status"
+        | "priority"
+        | "tags"
+        | "due_label"
+        | "pinned"
+        | "estimate_min"
+        | "template_id"
+        | "template_date"
+      >
+    >;
+    const todoSettings = db
+      .prepare(
+        "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min FROM todo_settings WHERE id = 1"
+      )
+      .get() as unknown as Omit<TodoSettingsRow, "id"> | undefined;
+
+    const fixtureProfiles = db
+      .prepare(
+        "SELECT id, name, method, url_template, body_template FROM fixture_profiles ORDER BY id ASC"
+      )
+      .all() as Array<
+      Pick<
+        FixtureProfileRow,
+        "id" | "name" | "method" | "url_template" | "body_template"
+      >
+    >;
+    const fixtureFiles = db
+      .prepare(
+        "SELECT profile_id, file_name, relative_path, content FROM fixture_files ORDER BY id ASC"
+      )
+      .all() as Array<
+      Pick<
+        FixtureFileRow,
+        "profile_id" | "file_name" | "relative_path" | "content"
+      >
+    >;
+    const filesByProfile = new Map<
+      number,
+      Array<{ fileName: string; relativePath: string; content: string }>
+    >();
+    for (const file of fixtureFiles) {
+      const pid = Number(file.profile_id);
+      let list = filesByProfile.get(pid);
+      if (!list) {
+        list = [];
+        filesByProfile.set(pid, list);
+      }
+      list.push({
+        fileName: file.file_name,
+        relativePath: file.relative_path,
+        content: file.content,
+      });
+    }
 
     res.json({
-      version: 1,
+      version: 3,
       exportedAt: new Date().toISOString(),
       linkCategories: categories.map((r) => r.name),
       links: links.map((l) => ({
@@ -85,6 +244,62 @@ router.get("/", (_req, res) => {
         username: s.username,
         identityFile: s.identity_file,
         commands: s.commands,
+      })),
+      todos: todos.map((t) => ({
+        title: t.title,
+        description: t.description,
+        status: t.status,
+        priority: t.priority,
+        tags: safeParseStringArray(t.tags),
+        dueLabel: t.due_label,
+        pinned: Boolean(t.pinned),
+        estimateMin: t.estimate_min ?? null,
+        templateTitle:
+          t.template_id !== null && t.template_id !== undefined
+            ? templateTitleById.get(Number(t.template_id)) ?? null
+            : null,
+        templateDate: t.template_date ?? null,
+      })),
+      todoTemplates: todoTemplates.map((tpl) => {
+        let days: number[] = [0, 1, 2, 3, 4, 5, 6];
+        try {
+          const parsed: unknown = JSON.parse(tpl.days_json);
+          if (Array.isArray(parsed)) {
+            days = parsed.filter((n): n is number => typeof n === "number");
+          }
+        } catch {
+          // keep default
+        }
+        return {
+          title: tpl.title,
+          description: tpl.description,
+          priority: tpl.priority,
+          estimateMin: tpl.estimate_min ?? null,
+          days,
+          enabled: Boolean(tpl.enabled),
+        };
+      }),
+      ...(todoSettings
+        ? {
+            todoSettings: {
+              autoRollover: Boolean(todoSettings.auto_rollover),
+              defaultView:
+                todoSettings.default_view === "calendar" ? "calendar" : "board",
+              weekStart:
+                todoSettings.week_start === "sunday" ? "sunday" : "monday",
+              hideWeekends: Boolean(todoSettings.hide_weekends),
+              dailyCapacityMin: todoSettings.daily_capacity_min ?? null,
+              defaultPriority: todoSettings.default_priority,
+              defaultEstimateMin: todoSettings.default_estimate_min ?? null,
+            },
+          }
+        : {}),
+      fixtureProfiles: fixtureProfiles.map((p) => ({
+        name: p.name,
+        method: p.method === "POST" ? "POST" : "GET",
+        urlTemplate: p.url_template,
+        bodyTemplate: p.body_template,
+        files: filesByProfile.get(Number(p.id)) ?? [],
       })),
     });
   } catch (err) {
@@ -107,7 +322,9 @@ router.post("/import", (req, res) => {
   try {
     const result = withTransaction((db) => {
       if (mode === "replace") {
-        db.exec("DELETE FROM links; DELETE FROM link_categories; DELETE FROM servers;");
+        db.exec(
+          "DELETE FROM links; DELETE FROM link_categories; DELETE FROM servers; DELETE FROM todos; DELETE FROM todo_templates; DELETE FROM fixture_files; DELETE FROM fixture_profiles;"
+        );
       }
 
       const categorySet = new Set<string>();
@@ -117,7 +334,6 @@ router.post("/import", (req, res) => {
       for (const link of backup.links) {
         categorySet.add(link.category.trim() || "General");
       }
-
       const categories = [...categorySet];
       let nextCatPos = 0;
       if (mode === "merge") {
@@ -245,10 +461,195 @@ router.post("/import", (req, res) => {
         }
       }
 
+      // Import templates BEFORE todos so we can link template_id for streak preservation
+      const templateIdByTitle = new Map<string, number>();
+      const existingTemplates = db
+        .prepare("SELECT id, title FROM todo_templates")
+        .all() as Array<{ id: number; title: string }>;
+      for (const row of existingTemplates) {
+        templateIdByTitle.set(row.title, Number(row.id));
+      }
+
+      let importedTemplates = 0;
+      const incomingTemplates = backup.todoTemplates ?? [];
+      if (incomingTemplates.length > 0) {
+        const insertTpl = db.prepare(
+          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
+        );
+        for (const tpl of incomingTemplates) {
+          if (mode === "merge" && templateIdByTitle.has(tpl.title)) continue;
+          const inserted = insertTpl.get(
+            tpl.title,
+            tpl.description,
+            tpl.priority,
+            tpl.estimateMin ?? null,
+            JSON.stringify(tpl.days ?? [0, 1, 2, 3, 4, 5, 6]),
+            tpl.enabled ? 1 : 0
+          ) as { id: number } | undefined;
+          if (inserted) {
+            templateIdByTitle.set(tpl.title, Number(inserted.id));
+            importedTemplates += 1;
+          }
+        }
+      }
+
+      let importedTodos = 0;
+      const incomingTodos = backup.todos ?? [];
+      if (incomingTodos.length > 0) {
+        const existingTodoKeys = new Set<string>();
+        const existingTemplateDates = new Set<string>();
+        let nextTodoPos = 0;
+        if (mode === "merge") {
+          const rows = db
+            .prepare("SELECT title, due_label, template_id, template_date FROM todos")
+            .all() as Array<{
+            title: string;
+            due_label: string;
+            template_id: number | null;
+            template_date: string | null;
+          }>;
+          for (const row of rows) {
+            existingTodoKeys.add(`${row.title}\0${row.due_label}`);
+            if (row.template_id !== null && row.template_date) {
+              existingTemplateDates.add(`${row.template_id}\0${row.template_date}`);
+            }
+          }
+          const posRow = db
+            .prepare("SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM todos")
+            .get() as { next_pos: number } | undefined;
+          nextTodoPos = posRow?.next_pos ?? 0;
+        }
+        const insertTodo = db.prepare(
+          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        for (const todo of incomingTodos) {
+          const linkedTemplateId = todo.templateTitle
+            ? templateIdByTitle.get(todo.templateTitle) ?? null
+            : null;
+          const templateDate =
+            linkedTemplateId !== null ? todo.templateDate ?? null : null;
+
+          const key = `${todo.title}\0${todo.dueLabel}`;
+          const tplKey =
+            linkedTemplateId !== null && templateDate
+              ? `${linkedTemplateId}\0${templateDate}`
+              : null;
+
+          if (mode === "merge") {
+            if (existingTodoKeys.has(key)) continue;
+            if (tplKey && existingTemplateDates.has(tplKey)) continue;
+          }
+          existingTodoKeys.add(key);
+          if (tplKey) existingTemplateDates.add(tplKey);
+
+          insertTodo.run(
+            todo.title,
+            todo.description,
+            todo.status,
+            todo.priority,
+            JSON.stringify(todo.tags ?? []),
+            todo.dueLabel,
+            todo.pinned ? 1 : 0,
+            todo.estimateMin ?? null,
+            nextTodoPos + importedTodos,
+            linkedTemplateId,
+            templateDate
+          );
+          importedTodos += 1;
+        }
+      }
+
+      if (backup.todoSettings) {
+        const s = backup.todoSettings;
+        db.prepare("INSERT OR IGNORE INTO todo_settings (id) VALUES (1)").run();
+        const cur = db
+          .prepare(
+            "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min FROM todo_settings WHERE id = 1"
+          )
+          .get() as unknown as Omit<TodoSettingsRow, "id">;
+        db.prepare(
+          `UPDATE todo_settings
+           SET auto_rollover = ?, default_view = ?, week_start = ?, hide_weekends = ?, daily_capacity_min = ?, default_priority = ?, default_estimate_min = ?
+           WHERE id = 1`
+        ).run(
+          s.autoRollover !== undefined
+            ? s.autoRollover
+              ? 1
+              : 0
+            : cur.auto_rollover
+              ? 1
+              : 0,
+          s.defaultView ?? cur.default_view,
+          s.weekStart ?? cur.week_start,
+          s.hideWeekends !== undefined
+            ? s.hideWeekends
+              ? 1
+              : 0
+            : cur.hide_weekends
+              ? 1
+              : 0,
+          s.dailyCapacityMin !== undefined
+            ? s.dailyCapacityMin
+            : cur.daily_capacity_min,
+          s.defaultPriority ?? cur.default_priority,
+          s.defaultEstimateMin !== undefined
+            ? s.defaultEstimateMin
+            : cur.default_estimate_min
+        );
+      }
+
+      let importedFixtureProfiles = 0;
+      let importedFixtureFiles = 0;
+      const incomingProfiles = backup.fixtureProfiles ?? [];
+      if (incomingProfiles.length > 0) {
+        const existingProfileNames = new Set<string>();
+        if (mode === "merge") {
+          const rows = db
+            .prepare("SELECT name FROM fixture_profiles")
+            .all() as Array<{ name: string }>;
+          for (const row of rows) existingProfileNames.add(row.name);
+        }
+        const emptyEncryptedHeaders = encryptSecret("{}");
+        const insertProfile = db.prepare(
+          "INSERT INTO fixture_profiles (name, method, url_template, headers_json, body_template) VALUES (?, ?, ?, ?, ?) RETURNING id"
+        );
+        const insertFile = db.prepare(
+          "INSERT INTO fixture_files (profile_id, file_name, relative_path, content) VALUES (?, ?, ?, ?)"
+        );
+        for (const profile of incomingProfiles) {
+          if (mode === "merge" && existingProfileNames.has(profile.name)) {
+            continue;
+          }
+          existingProfileNames.add(profile.name);
+          const inserted = insertProfile.get(
+            profile.name,
+            profile.method,
+            profile.urlTemplate,
+            emptyEncryptedHeaders,
+            profile.bodyTemplate
+          ) as { id: number } | undefined;
+          if (!inserted) continue;
+          importedFixtureProfiles += 1;
+          for (const file of profile.files ?? []) {
+            insertFile.run(
+              inserted.id,
+              file.fileName,
+              file.relativePath,
+              file.content
+            );
+            importedFixtureFiles += 1;
+          }
+        }
+      }
+
       return {
         mode,
         importedLinks: linksToInsert.length,
         importedServers: serversToInsert.length,
+        importedTodos,
+        importedTemplates,
+        importedFixtureProfiles,
+        importedFixtureFiles,
       };
     });
 

@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from "react";
 import { Download, Loader2, LogOut, RotateCcw, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import type { MotionLevel, Theme, UiSize } from "@/App";
 import { FixtureProfilesSettings } from "@/components/FixtureProfilesSettings";
+import { TodoSettingsSection } from "@/components/TodoSettingsSection";
+import {
+  SETTINGS_SECTION_META,
+  type SettingsSection,
+} from "@/components/settingsNavigation";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -33,6 +44,7 @@ const healthSchema = z.object({
 type DatabaseStatus = "checking" | "connected" | "unavailable";
 
 interface SettingsPageProps {
+  section: SettingsSection;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   motion: MotionLevel;
@@ -59,6 +71,71 @@ const UI_SIZE_OPTIONS: { id: UiSize; label: string }[] = [
   { id: "default", label: "Default" },
   { id: "large", label: "Large" },
 ];
+
+function SettingsGroup({
+  caption,
+  children,
+}: {
+  caption?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-2">
+      {caption && (
+        <h3 className="px-1 text-[13px] font-semibold text-muted-foreground">
+          {caption}
+        </h3>
+      )}
+      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function SettingsRow({
+  title,
+  description,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+      <div className="min-w-0">
+        <div className="text-sm font-medium text-foreground">{title}</div>
+        {description && (
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {description}
+          </div>
+        )}
+      </div>
+      {children && <div className="shrink-0">{children}</div>}
+    </div>
+  );
+}
+
+function SectionHeader({ section }: { section: SettingsSection }) {
+  const meta = SETTINGS_SECTION_META[section];
+  return (
+    <div>
+      <h2 className="text-lg font-semibold tracking-tight text-foreground">
+        {meta.label}
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">{meta.description}</p>
+    </div>
+  );
+}
+
+function Kbd({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted-foreground">
+      {children}
+    </kbd>
+  );
+}
 
 function SegmentedControl<T extends string>({
   label,
@@ -166,6 +243,7 @@ function DatabaseStatusBadge({ status }: { status: DatabaseStatus }) {
 }
 
 export function SettingsPage({
+  section,
   theme,
   onThemeChange,
   motion,
@@ -181,6 +259,12 @@ export function SettingsPage({
     closeToTray: true,
     openAtLogin: false,
   });
+  const [databaseStatus, setDatabaseStatus] =
+    useState<DatabaseStatus>("checking");
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [pendingBackup, setPendingBackup] = useState<BackupData | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!desktopApi) return;
@@ -205,12 +289,6 @@ export function SettingsPage({
       toast.error("Failed to save desktop preferences");
     }
   }
-  const [databaseStatus, setDatabaseStatus] =
-    useState<DatabaseStatus>("checking");
-  const [exporting, setExporting] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [pendingBackup, setPendingBackup] = useState<BackupData | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function handleExport() {
     if (exporting) return;
@@ -223,11 +301,11 @@ export function SettingsPage({
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `utility-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `snow-backup-${new Date().toISOString().slice(0, 10)}.json`;
       anchor.click();
       URL.revokeObjectURL(url);
       toast.success(
-        `Exported ${data.links.length} links and ${data.servers.length} servers`
+        `Exported ${data.links.length} links, ${data.servers.length} servers, ${data.todos?.length ?? 0} tasks, ${data.todoTemplates?.length ?? 0} daily tasks, and ${data.fixtureProfiles?.length ?? 0} fixture profiles`
       );
     } catch (err) {
       toast.error(
@@ -258,7 +336,7 @@ export function SettingsPage({
       const res = await importBackup(pendingBackup, mode);
       setPendingBackup(null);
       toast.success(
-        `Imported ${res.importedLinks} links and ${res.importedServers} servers`
+        `Imported ${res.importedLinks} links, ${res.importedServers} servers, ${res.importedTodos} tasks, ${res.importedTemplates} daily tasks, and ${res.importedFixtureProfiles} fixture profiles`
       );
     } catch (err) {
       toast.error(
@@ -296,104 +374,69 @@ export function SettingsPage({
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight text-foreground">
-          Settings
-        </h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Workspace preferences, data backups, and system health.
-        </p>
-      </div>
+      <SectionHeader section={section} />
 
-      <section className="space-y-2">
-        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          Workspace
-        </h2>
-        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                Appearance
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Choose system, light, or dark theme.
-              </div>
-            </div>
+      {section === "appearance" && (
+        <SettingsGroup caption="Workspace">
+          <SettingsRow
+            title="Theme"
+            description="Choose system, light, or dark appearance."
+          >
             <SegmentedControl
               label="Theme appearance"
               options={THEME_OPTIONS}
               value={theme}
               onChange={onThemeChange}
             />
-          </div>
+          </SettingsRow>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                Animations
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Control UI transitions and motion effects.
-              </div>
-            </div>
+          <SettingsRow
+            title="Animations"
+            description="Control UI transitions and motion effects."
+          >
             <SegmentedControl
               label="Motion level"
               options={MOTION_OPTIONS}
               value={motion}
               onChange={onMotionChange}
             />
-          </div>
+          </SettingsRow>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                UI Size
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Adjust overall interface density and scale.
-              </div>
-            </div>
+          <SettingsRow
+            title="UI Size"
+            description="Adjust overall interface density and scale."
+          >
             <SegmentedControl
               label="UI size"
               options={UI_SIZE_OPTIONS}
               value={uiSize}
               onChange={onUiSizeChange}
             />
-          </div>
+          </SettingsRow>
 
           {desktopApi && (
-            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-              <div>
-                <div className="text-sm font-medium text-foreground">
-                  Translucent Sidebar
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Apply Windows Acrylic blur behind the navigation rail.
-                </div>
-              </div>
+            <SettingsRow
+              title="Translucent Sidebar"
+              description="Apply Windows Acrylic blur behind the navigation rail."
+            >
               <ToggleSwitch
                 id="translucent-sidebar"
                 label="Translucent Sidebar"
                 checked={translucentSidebar}
                 onCheckedChange={onTranslucentSidebarChange}
               />
-            </div>
+            </SettingsRow>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                Panel layout
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Restore default split sizes, expanded panes, and selections.
-              </div>
-            </div>
+          <SettingsRow
+            title="Panel layout"
+            description="Restore default split sizes, expanded panes, and selections."
+          >
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="shrink-0 gap-1.5"
+              className="gap-1.5"
               onClick={() => {
                 clearLayoutStorage();
                 toast.success("Panel layout reset to defaults");
@@ -402,95 +445,68 @@ export function SettingsPage({
               <RotateCcw className="size-3.5" />
               Reset layout
             </Button>
-          </div>
-        </div>
-      </section>
-
-      {desktopApi && (
-        <section className="space-y-2">
-          <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            Desktop
-          </h2>
-          <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-              <div>
-                <div className="text-sm font-medium text-foreground">
-                  Close to system tray
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Keep Utility running in the tray when you close the window.
-                </div>
-              </div>
-              <ToggleSwitch
-                id="close-to-tray"
-                label="Close to system tray"
-                checked={desktopPrefs.closeToTray}
-                onCheckedChange={(checked) =>
-                  void updateDesktopPrefs({ closeToTray: checked })
-                }
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-              <div>
-                <div className="text-sm font-medium text-foreground">
-                  Open at login
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Launch Utility automatically when you sign in.
-                </div>
-              </div>
-              <ToggleSwitch
-                id="open-at-login"
-                label="Open at login"
-                checked={desktopPrefs.openAtLogin}
-                onCheckedChange={(checked) =>
-                  void updateDesktopPrefs({ openAtLogin: checked })
-                }
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-              <div>
-                <div className="text-sm font-medium text-foreground">
-                  Quit application
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Fully exit Utility and stop its background tray process.
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="shrink-0 gap-1.5"
-                onClick={() => void desktopApi.quitApp()}
-              >
-                <LogOut className="size-3.5" />
-                Quit Utility
-              </Button>
-            </div>
-          </div>
-        </section>
+          </SettingsRow>
+        </SettingsGroup>
       )}
 
-      <FixtureProfilesSettings />
+      {section === "desktop" && desktopApi && (
+        <SettingsGroup caption="Window & Tray">
+          <SettingsRow
+            title="Close to system tray"
+            description="Keep Snow running in the tray when you close the window."
+          >
+            <ToggleSwitch
+              id="close-to-tray"
+              label="Close to system tray"
+              checked={desktopPrefs.closeToTray}
+              onCheckedChange={(checked) =>
+                void updateDesktopPrefs({ closeToTray: checked })
+              }
+            />
+          </SettingsRow>
 
-      <section className="space-y-2">
-        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          Backup &amp; Restore
-        </h2>
-        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                Export workspace
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Download Links, folder order, and Server configs (passwords
-                excluded).
-              </div>
-            </div>
+          <SettingsRow
+            title="Open at login"
+            description="Launch Snow automatically when you sign in."
+          >
+            <ToggleSwitch
+              id="open-at-login"
+              label="Open at login"
+              checked={desktopPrefs.openAtLogin}
+              onCheckedChange={(checked) =>
+                void updateDesktopPrefs({ openAtLogin: checked })
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            title="Quit application"
+            description="Fully exit Snow and stop its background tray process."
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => void desktopApi.quitApp()}
+            >
+              <LogOut className="size-3.5" />
+              Quit Snow
+            </Button>
+          </SettingsRow>
+        </SettingsGroup>
+      )}
+
+      {section === "todo" && <TodoSettingsSection />}
+
+      {section === "compare" && <FixtureProfilesSettings />}
+
+      {section === "backup" && (
+        <SettingsGroup caption="JSON Backup">
+          <SettingsRow
+            title="Export workspace"
+            description="Download Links, folder order, Servers, Todos, daily task templates, Todo settings, and Testcase Compare profiles & files (passwords and API headers excluded)."
+          >
             <Button
               type="button"
               variant="outline"
@@ -506,17 +522,12 @@ export function SettingsPage({
               )}
               {exporting ? "Exporting..." : "Export JSON"}
             </Button>
-          </div>
+          </SettingsRow>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                Import backup
-              </div>
-              <div className="text-xs text-muted-foreground">
-                Merge new entries or replace your current workspace from JSON.
-              </div>
-            </div>
+          <SettingsRow
+            title="Import backup"
+            description="Merge new entries or replace your current workspace from JSON."
+          >
             <Button
               type="button"
               variant="outline"
@@ -528,35 +539,56 @@ export function SettingsPage({
               <Upload className="size-3.5" />
               Import JSON
             </Button>
-          </div>
-        </div>
-      </section>
+          </SettingsRow>
+        </SettingsGroup>
+      )}
 
-      <section className="space-y-2">
-        <h2 className="px-1 text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          System
-        </h2>
-        <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xs">
-          <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="text-sm font-medium text-foreground">
-              Database status
-            </span>
+      {section === "shortcuts" && (
+        <SettingsGroup caption="Global">
+          <SettingsRow
+            title="Command palette"
+            description="Quickly jump to pages, links, folders, servers, or switch theme."
+          >
+            <div className="flex items-center gap-1">
+              <Kbd>Ctrl</Kbd>
+              <Kbd>K</Kbd>
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title="Toggle sidebar"
+            description="Expand or collapse the navigation rail."
+          >
+            <div className="flex items-center gap-1">
+              <Kbd>Ctrl</Kbd>
+              <Kbd>B</Kbd>
+            </div>
+          </SettingsRow>
+        </SettingsGroup>
+      )}
+
+      {section === "system" && (
+        <SettingsGroup caption="Diagnostics">
+          <SettingsRow title="Database status">
             <DatabaseStatusBadge status={databaseStatus} />
-          </div>
-          <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="text-sm text-muted-foreground">Endpoint</span>
+          </SettingsRow>
+          <SettingsRow title="Application">
+            <span className="text-xs font-medium text-foreground">
+              Snow · v0.1.0
+            </span>
+          </SettingsRow>
+          <SettingsRow title="Endpoint">
             <span className="font-mono text-xs text-foreground">
               {endpointOrigin}
             </span>
-          </div>
-          <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="text-sm text-muted-foreground">Storage</span>
+          </SettingsRow>
+          <SettingsRow title="Storage">
             <span className="font-mono text-xs text-foreground">
               SQLite · utility.db
             </span>
-          </div>
-        </div>
-      </section>
+          </SettingsRow>
+        </SettingsGroup>
+      )}
 
       <input
         ref={fileInputRef}
@@ -577,10 +609,22 @@ export function SettingsPage({
               Found{" "}
               <span className="font-semibold text-foreground">
                 {pendingBackup?.links.length ?? 0} links
-              </span>{" "}
-              and{" "}
+              </span>
+              ,{" "}
               <span className="font-semibold text-foreground">
                 {pendingBackup?.servers.length ?? 0} servers
+              </span>
+              ,{" "}
+              <span className="font-semibold text-foreground">
+                {pendingBackup?.todos?.length ?? 0} tasks
+              </span>
+              ,{" "}
+              <span className="font-semibold text-foreground">
+                {pendingBackup?.todoTemplates?.length ?? 0} daily tasks
+              </span>
+              , and{" "}
+              <span className="font-semibold text-foreground">
+                {pendingBackup?.fixtureProfiles?.length ?? 0} fixture profiles
               </span>
               . Choose whether to merge new items into your workspace or replace
               everything.

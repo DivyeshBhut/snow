@@ -1,7 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Menu } from "lucide-react";
+import { ChevronRight, Menu } from "lucide-react";
 import { AppSidebar, type ActiveMenu } from "@/components/AppSidebar";
 import { CommandPalette } from "@/components/CommandPalette";
+import {
+  SETTINGS_SECTION_META,
+  type SettingsSection,
+} from "@/components/settingsNavigation";
 import { WindowControls } from "@/components/WindowControls";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -29,6 +33,11 @@ const SettingsPage = lazy(() =>
     default: m.SettingsPage,
   }))
 );
+const TodoPage = lazy(() =>
+  import("@/components/TodoPage").then((m) => ({
+    default: m.TodoPage,
+  }))
+);
 
 export type Theme = "system" | "light" | "dark";
 export type MotionLevel = "low" | "high";
@@ -38,6 +47,7 @@ const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
   servers: "Servers",
   "json-diff": "JSON Diff",
+  todo: "Todo",
   settings: "Settings",
 };
 
@@ -93,7 +103,24 @@ export function App() {
     getInitialTranslucentSidebar
   );
   const [activeMenu, setActiveMenu] = useState<ActiveMenu>(getInitialMenu);
+  const [previousMenu, setPreviousMenu] = useState<Exclude<ActiveMenu, "settings">>(
+    () => {
+      const initial = getInitialMenu();
+      return initial === "settings" ? "links" : initial;
+    }
+  );
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("appearance");
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  function selectMenu(next: ActiveMenu) {
+    if (next === "settings" && activeMenu !== "settings") {
+      setPreviousMenu(activeMenu);
+    } else if (next !== "settings") {
+      setPreviousMenu(next);
+    }
+    setActiveMenu(next);
+  }
   const [sidebarExpanded, setSidebarExpanded] = useState(
     () => readStoredString("utility.sidebar.expanded") === "true"
   );
@@ -182,7 +209,10 @@ export function App() {
       <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0">
         <AppSidebar
           activeMenu={activeMenu}
-          onSelectMenu={setActiveMenu}
+          onSelectMenu={selectMenu}
+          settingsSection={settingsSection}
+          onSelectSettingsSection={setSettingsSection}
+          onCloseSettings={() => setActiveMenu(previousMenu)}
           expanded={sidebarExpanded}
           onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
           mobileOpen={mobileNavOpen}
@@ -193,7 +223,8 @@ export function App() {
           <header
             className={cn(
               "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",
-              activeMenu === "servers" && "md:hidden"
+              activeMenu === "servers" && "md:hidden",
+              activeMenu === "todo" && "hidden"
             )}
           >
             <div className="flex h-full min-w-0 flex-1 items-center gap-2.5">
@@ -210,11 +241,23 @@ export function App() {
               <Separator orientation="vertical" className="mr-1 h-4 md:hidden" />
               <nav
                 aria-label="Breadcrumb"
-                className="flex items-center gap-2 text-base leading-none font-semibold tracking-tight"
+                className="flex items-center gap-1.5 text-base leading-none font-semibold tracking-tight"
               >
-                <span className="text-foreground">
-                  {PAGE_TITLES[activeMenu]}
-                </span>
+                {activeMenu === "settings" ? (
+                  <>
+                    <span className="text-muted-foreground font-medium">
+                      Settings
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="text-foreground">
+                      {SETTINGS_SECTION_META[settingsSection].label}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-foreground">
+                    {PAGE_TITLES[activeMenu]}
+                  </span>
+                )}
               </nav>
             </div>
 
@@ -232,7 +275,8 @@ export function App() {
               "min-h-0 flex-1",
               activeMenu === "json-diff" ||
                 activeMenu === "links" ||
-                activeMenu === "servers"
+                activeMenu === "servers" ||
+                activeMenu === "todo"
                 ? "overflow-y-auto p-0 lg:overflow-hidden"
                 : "overflow-y-auto p-6"
             )}
@@ -244,7 +288,9 @@ export function App() {
                 </div>
               }
             >
-              {activeMenu === "links" ? (
+              {activeMenu === "todo" ? (
+                <TodoPage onOpenMobileNav={() => setMobileNavOpen(true)} />
+              ) : activeMenu === "links" ? (
                 <LinksPage headerActionsContainer={headerActionsEl} />
               ) : activeMenu === "servers" ? (
                 <ServersPage />
@@ -252,6 +298,7 @@ export function App() {
                 <JsonDiffPage headerActionsContainer={headerActionsEl} />
               ) : (
                 <SettingsPage
+                  section={settingsSection}
                   theme={theme}
                   onThemeChange={setTheme}
                   motion={motion}
@@ -271,7 +318,7 @@ export function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         theme={theme}
-        onSelectMenu={setActiveMenu}
+        onSelectMenu={selectMenu}
         onSelectTheme={setTheme}
       />
     </TooltipProvider>

@@ -9,6 +9,7 @@ test("parseMenuHash resolves known pages and rejects unknown values", () => {
   assert.equal(parseMenuHash("#links"), "links");
   assert.equal(parseMenuHash("#servers"), "servers");
   assert.equal(parseMenuHash("#json-diff"), "json-diff");
+  assert.equal(parseMenuHash("#todo"), "todo");
   assert.equal(parseMenuHash("#settings"), "settings");
   assert.equal(parseMenuHash("servers"), "servers");
   assert.equal(parseMenuHash("#unknown"), null);
@@ -17,6 +18,7 @@ test("parseMenuHash resolves known pages and rejects unknown values", () => {
 
 test("isActiveMenu guards arbitrary stored and hash values", () => {
   assert.equal(isActiveMenu("json-diff"), true);
+  assert.equal(isActiveMenu("todo"), true);
   assert.equal(isActiveMenu(null), false);
   assert.equal(isActiveMenu(undefined), false);
   assert.equal(isActiveMenu("tools"), false);

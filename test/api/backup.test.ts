@@ -81,4 +81,33 @@ test("importSchema rejects invalid URLs, hosts, ports, and empty commands", () =
     }).success,
     false
   );
+
+  assert.equal(
+    importSchema.safeParse({
+      backup: {
+        fixtureProfiles: [
+          {
+            name: "Bad URL",
+            method: "GET",
+            urlTemplate: "ftp://invalid.example.com",
+          },
+        ],
+      },
+    }).success,
+    false
+  );
+
+  assert.equal(
+    importSchema.safeParse({
+      backup: {
+        todoTemplates: [
+          {
+            title: "No days",
+            days: [],
+          },
+        ],
+      },
+    }).success,
+    false
+  );
 });

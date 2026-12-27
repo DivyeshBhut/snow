@@ -7,6 +7,8 @@ import type {
   LinkId,
   ServerId,
   ServerRunId,
+  TodoId,
+  TodoTemplateId,
 } from "./ids.js";
 
 export interface LinkRow {
@@ -58,6 +60,45 @@ export interface FixtureFileRow {
   file_name: string;
   relative_path: string;
   content: string;
+}
+
+export interface TodoRow {
+  id: TodoId;
+  title: string;
+  description: string;
+  status: string;
+  priority: string;
+  tags: string;
+  due_label: string;
+  pinned: number | boolean;
+  position: number;
+  estimate_min: number | null;
+  template_id?: TodoTemplateId | null;
+  template_date?: string | null;
+  created_at: string;
+}
+
+export interface TodoTemplateRow {
+  id: TodoTemplateId;
+  title: string;
+  description: string;
+  priority: string;
+  estimate_min: number | null;
+  days_json: string;
+  enabled: number | boolean;
+  position: number;
+  created_at: string;
+}
+
+export interface TodoSettingsRow {
+  id: number;
+  auto_rollover: number | boolean;
+  default_view: string;
+  week_start: string;
+  hide_weekends: number | boolean;
+  daily_capacity_min: number | null;
+  default_priority: string;
+  default_estimate_min: number | null;
 }
 
 export interface Migration {
@@ -131,6 +172,60 @@ export const migrations: Migration[] = [
       );`,
       `CREATE INDEX IF NOT EXISTS fixture_files_profile_name_idx
         ON fixture_files (profile_id, file_name);`,
+    ],
+  },
+  {
+    version: 3,
+    name: "todos",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS todos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'todo',
+        priority TEXT NOT NULL DEFAULT 'medium',
+        tags TEXT NOT NULL DEFAULT '[]',
+        due_label TEXT NOT NULL DEFAULT 'Today',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        position INTEGER NOT NULL DEFAULT 0,
+        estimate_min INTEGER,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+      `CREATE INDEX IF NOT EXISTS todos_status_priority_idx
+        ON todos (status, priority, position ASC, id DESC);`,
+    ],
+  },
+  {
+    version: 4,
+    name: "todo_templates_and_settings",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS todo_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        priority TEXT NOT NULL DEFAULT 'medium',
+        estimate_min INTEGER,
+        days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+      `CREATE TABLE IF NOT EXISTS todo_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        auto_rollover INTEGER NOT NULL DEFAULT 0,
+        default_view TEXT NOT NULL DEFAULT 'board',
+        week_start TEXT NOT NULL DEFAULT 'monday',
+        hide_weekends INTEGER NOT NULL DEFAULT 0,
+        daily_capacity_min INTEGER,
+        default_priority TEXT NOT NULL DEFAULT 'medium',
+        default_estimate_min INTEGER
+      );`,
+      `INSERT OR IGNORE INTO todo_settings (id) VALUES (1);`,
+      `ALTER TABLE todos ADD COLUMN template_id INTEGER REFERENCES todo_templates(id) ON DELETE SET NULL;`,
+      `ALTER TABLE todos ADD COLUMN template_date TEXT;`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS todos_template_date_unique_idx
+        ON todos (template_id, template_date)
+        WHERE template_id IS NOT NULL AND template_date IS NOT NULL;`,
     ],
   },
 ];

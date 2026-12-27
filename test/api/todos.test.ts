@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import test from "node:test";
+import express from "../../apps/api/node_modules/express/index.js";
+import { closeDb, initDb } from "../../apps/api/src/db.js";
+import todosRouter from "../../apps/api/src/routes/todos.js";
+
+async function withTodosServer(
+  run: (baseUrl: string) => Promise<void>
+): Promise<void> {
+  initDb(":memory:");
+  const app = express();
+  app.use(express.json());
+  app.use("/api/todos", todosRouter);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Expected TCP address from ephemeral test server");
+    }
+    await run(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    closeDb();
+  }
+}
+
+test("todo settings, daily templates, deduplicated sync, rollover, and reorder", async () => {
+  await withTodosServer(async (baseUrl) => {
+    // 1. Settings round-trip
+    const initialSettings = await fetch(`${baseUrl}/api/todos/settings`).then(
+      (r) => r.json()
+    );
+    assert.equal(initialSettings.autoRollover, false);
+    assert.equal(initialSettings.defaultView, "board");
+
+    const updatedSettings = await fetch(`${baseUrl}/api/todos/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        autoRollover: true,
+        defaultView: "calendar",
+        weekStart: "sunday",
+        hideWeekends: true,
+        dailyCapacityMin: 360,
+        defaultPriority: "high",
+        defaultEstimateMin: 30,
+      }),
+    }).then((r) => r.json());
+    assert.equal(updatedSettings.autoRollover, true);
+    assert.equal(updatedSettings.defaultView, "calendar");
+    assert.equal(updatedSettings.dailyCapacityMin, 360);
+
+    // 2. Create daily template (every day)
+    const tplRes = await fetch(`${baseUrl}/api/todos/templates`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Review staging logs",
+        priority: "high",
+        estimateMin: 15,
+        days: [0, 1, 2, 3, 4, 5, 6],
+      }),
+    });
+    assert.equal(tplRes.status, 201);
+    const tpl = await tplRes.json();
+
+    // 3. Sync daily twice on same date -> creates only once
+    const firstSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: "2026-12-27" }),
+    }).then((r) => r.json());
+    assert.equal(firstSync.createdCount, 1);
+
+    const secondSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: "2026-12-27" }),
+    }).then((r) => r.json());
+    assert.equal(secondSync.createdCount, 0);
+
+    // 4. Create a past unfinished task & past done task, verify auto-rollover moves only unfinished
+    const pastOpen = await fetch(`${baseUrl}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Past open task",
+        dueLabel: "2026-12-25",
+        status: "todo",
+      }),
+    }).then((r) => r.json());
+
+    const pastDone = await fetch(`${baseUrl}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Past completed task",
+        dueLabel: "2026-12-25",
+        status: "done",
+      }),
+    }).then((r) => r.json());
+
+    const rollSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: "2026-12-27" }),
+    }).then((r) => r.json());
+    assert.equal(rollSync.rolledOverCount, 1);
+
+    const todosAfterRoll = await fetch(`${baseUrl}/api/todos`).then((r) =>
+      r.json()
+    );
+    assert.equal(
+      todosAfterRoll.find((t: { id: number }) => t.id === pastOpen.id).dueLabel,
+      "2026-12-27"
+    );
+    assert.equal(
+      todosAfterRoll.find((t: { id: number }) => t.id === pastDone.id).dueLabel,
+      "2026-12-25"
+    );
+
+    // 5. Reorder todos persists position across all items
+    const syncedTodo = todosAfterRoll.find(
+      (t: { title: string }) => t.title === "Review staging logs"
+    );
+    const reorderRes = await fetch(`${baseUrl}/api/todos/reorder`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [pastDone.id, pastOpen.id, syncedTodo.id] }),
+    });
+    assert.equal(reorderRes.status, 204);
+
+    const todosReordered = await fetch(`${baseUrl}/api/todos`).then((r) =>
+      r.json()
+    );
+    assert.equal(todosReordered[0].id, pastDone.id);
+    assert.equal(todosReordered[1].id, pastOpen.id);
+    assert.equal(todosReordered[2].id, syncedTodo.id);
+
+    // 6. Edit, pause template, verify weekday filtering & streak calculation
+    const patchedTodo = await fetch(`${baseUrl}/api/todos/${pastOpen.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Past open renamed", estimateMin: 90 }),
+    }).then((r) => r.json());
+    assert.equal(patchedTodo.title, "Past open renamed");
+    assert.equal(patchedTodo.estimateMin, 90);
+
+    // Pause template -> sync on another day should NOT create a task
+    await fetch(`${baseUrl}/api/todos/templates/${tpl.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const pausedSync = await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: "2026-12-28" }),
+    }).then((r) => r.json());
+    assert.equal(pausedSync.createdCount, 0);
+
+    // Re-enable template, sync yesterday + today, mark both done -> streak = 2
+    const now = new Date();
+    const toIso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate()
+      ).padStart(2, "0")}`;
+    const todayIso = toIso(now);
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayIso = toIso(yest);
+
+    await fetch(`${baseUrl}/api/todos/templates/${tpl.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: yesterdayIso }),
+    });
+    await fetch(`${baseUrl}/api/todos/sync-daily`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: todayIso }),
+    });
+    const allNow = await fetch(`${baseUrl}/api/todos`).then((r) => r.json());
+    for (const item of allNow) {
+      if (
+        item.templateId === tpl.id &&
+        (item.templateDate === yesterdayIso || item.templateDate === todayIso)
+      ) {
+        await fetch(`${baseUrl}/api/todos/${item.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "done" }),
+        });
+      }
+    }
+    const templatesWithStreak = await fetch(
+      `${baseUrl}/api/todos/templates`
+    ).then((r) => r.json());
+    assert.equal(
+      templatesWithStreak.find((t: { id: number }) => t.id === tpl.id).streak,
+      2
+    );
+
+    // 7. Manual rollover endpoint + delete & 404 checks
+    const staleOpen = await fetch(`${baseUrl}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Stale task",
+        dueLabel: "2026-12-01",
+        status: "in-progress",
+      }),
+    }).then((r) => r.json());
+    const manualRoll = await fetch(`${baseUrl}/api/todos/rollover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: todayIso }),
+    }).then((r) => r.json());
+    assert.equal(manualRoll.rolledOverCount >= 1, true);
+
+    const delTodo = await fetch(`${baseUrl}/api/todos/${staleOpen.id}`, {
+      method: "DELETE",
+    });
+    assert.equal(delTodo.status, 204);
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/todos/${staleOpen.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+      404
+    );
+
+    // 8. Template delete works
+    const delTpl = await fetch(`${baseUrl}/api/todos/templates/${tpl.id}`, {
+      method: "DELETE",
+    });
+    assert.equal(delTpl.status, 204);
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/todos/templates/${tpl.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+      404
+    );
+  });
+});

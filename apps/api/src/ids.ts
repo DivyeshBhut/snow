@@ -3,6 +3,8 @@ export type ServerId = number & { readonly __brand: "ServerId" };
 export type ServerRunId = number & { readonly __brand: "ServerRunId" };
 export type FixtureProfileId = number & { readonly __brand: "FixtureProfileId" };
 export type FixtureFileId = number & { readonly __brand: "FixtureFileId" };
+export type TodoId = number & { readonly __brand: "TodoId" };
+export type TodoTemplateId = number & { readonly __brand: "TodoTemplateId" };
 
 export function isLinkId(value: number): value is LinkId {
   return Number.isInteger(value) && value > 0;
@@ -21,6 +23,14 @@ export function isFixtureProfileId(value: number): value is FixtureProfileId {
 }
 
 export function isFixtureFileId(value: number): value is FixtureFileId {
+  return Number.isInteger(value) && value > 0;
+}
+
+export function isTodoId(value: number): value is TodoId {
+  return Number.isInteger(value) && value > 0;
+}
+
+export function isTodoTemplateId(value: number): value is TodoTemplateId {
   return Number.isInteger(value) && value > 0;
 }
 
@@ -51,4 +61,16 @@ export function parseFixtureFileId(
 ): FixtureFileId | null {
   const id = Number(value);
   return isFixtureFileId(id) ? id : null;
+}
+
+export function parseTodoId(value: string | undefined): TodoId | null {
+  const id = Number(value);
+  return isTodoId(id) ? id : null;
+}
+
+export function parseTodoTemplateId(
+  value: string | undefined
+): TodoTemplateId | null {
+  const id = Number(value);
+  return isTodoTemplateId(id) ? id : null;
 }

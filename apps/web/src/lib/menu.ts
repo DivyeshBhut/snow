@@ -4,6 +4,7 @@ const MENUS: readonly ActiveMenu[] = [
   "links",
   "servers",
   "json-diff",
+  "todo",
   "settings",
 ];
 
