@@ -16,6 +16,11 @@ interface TodoCalendarViewProps {
   onAddQuick: (title: string, isoDate: string) => Promise<void>;
   onEditTodo: (todo: Todo) => void;
   onToggleDone: (todo: Todo) => void;
+  onMaterializeScheduled?: (
+    template: TodoTemplate,
+    dateIso: string,
+    action: "edit" | "toggleDone"
+  ) => void;
   onDeleteRequest: (todo: Todo) => void;
   onMoveToDate: (todo: Todo, isoDate: string, status?: TodoStatus) => void;
   onMoveUnfinishedToToday?: () => void;
@@ -26,6 +31,10 @@ interface TodoCalendarViewProps {
     targetIso: string
   ) => void;
 }
+
+type CalendarRowItem =
+  | { kind: "todo"; todo: Todo }
+  | { kind: "scheduled"; template: TodoTemplate; dateIso: string };
 
 const PRIORITY_RING_CLASS: Record<TodoPriority, string> = {
   high: "border-rose-500",
@@ -105,6 +114,7 @@ export function TodoCalendarView({
   onAddQuick,
   onEditTodo,
   onToggleDone,
+  onMaterializeScheduled,
   onDeleteRequest,
   onMoveToDate,
   onMoveUnfinishedToToday,
@@ -172,51 +182,24 @@ export function TodoCalendarView({
     return () => cancelAnimationFrame(frame);
   }, [hasTodayInWeek, scrollToTodayKey]);
 
-  const tasksByDate = useMemo(() => {
-    const map = new Map<string, Todo[]>();
+  const itemsByDate = useMemo(() => {
+    const todosMap = new Map<string, Todo[]>();
+    const scheduledMap = new Map<string, TodoTemplate[]>();
     const materialized = new Set<string>();
     for (const day of days) {
-      map.set(day.iso, []);
+      todosMap.set(day.iso, []);
+      scheduledMap.set(day.iso, []);
     }
     for (const todo of todos) {
       if (todo.templateId && todo.templateDate) {
         materialized.add(`${todo.templateId}:${todo.templateDate}`);
       }
       const iso = resolveTaskIso(todo, todayIso, tomorrowIso);
-      if (iso && map.has(iso)) {
-        map.get(iso)!.push(todo);
+      if (iso && todosMap.has(iso)) {
+        todosMap.get(iso)!.push(todo);
       }
     }
-    for (const day of days) {
-      const pending = getRecurringOccurrencesForDay(
-        templates,
-        day.iso,
-        day.date.getDay(),
-        materialized,
-        todayIso
-      );
-      for (const tpl of pending) {
-        map.get(day.iso)!.push({
-          id: -tpl.id as TodoId,
-          title: tpl.title,
-          description: tpl.description,
-          status: "todo",
-          priority: tpl.priority,
-          tags: [],
-          dueLabel: day.iso,
-          pinned: false,
-          position: Number.MAX_SAFE_INTEGER,
-          estimateMin: tpl.estimateMin,
-          templateId: tpl.id,
-          templateDate: day.iso,
-          reminderTime: tpl.reminderTime,
-          reminderEnabled: tpl.reminderEnabled,
-          streak: tpl.streak,
-          createdAt: "",
-        });
-      }
-    }
-    for (const list of map.values()) {
+    for (const list of todosMap.values()) {
       list.sort((a, b) => {
         const doneDiff =
           Number(a.status === "done") - Number(b.status === "done");
@@ -228,7 +211,29 @@ export function TodoCalendarView({
         return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
       });
     }
-    return map;
+
+    const result = new Map<string, CalendarRowItem[]>();
+    for (const day of days) {
+      const pending = getRecurringOccurrencesForDay(
+        templates,
+        day.iso,
+        day.date.getDay(),
+        materialized,
+        todayIso
+      );
+      const dayTodos = todosMap.get(day.iso) ?? [];
+      result.set(day.iso, [
+        ...dayTodos.map((todo): CalendarRowItem => ({ kind: "todo", todo })),
+        ...pending.map(
+          (template): CalendarRowItem => ({
+            kind: "scheduled",
+            template,
+            dateIso: day.iso,
+          })
+        ),
+      ]);
+    }
+    return result;
   }, [todos, templates, days, todayIso, tomorrowIso]);
 
   async function submitAdd(iso: string) {
@@ -245,7 +250,6 @@ export function TodoCalendarView({
   }
 
   function handleDragStart(event: DragEvent<HTMLElement>, id: TodoId) {
-    if (id < 0) return;
     setDraggedId(id);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", String(id));
@@ -272,7 +276,7 @@ export function TodoCalendarView({
     event.stopPropagation();
     const rawId = draggedId ?? Number(event.dataTransfer.getData("text/plain"));
     const dragged = todos.find((t) => t.id === rawId);
-    if (dragged && dragged.id !== targetTask.id && targetTask.id > 0) {
+    if (dragged && dragged.id !== targetTask.id) {
       const rect = event.currentTarget.getBoundingClientRect();
       const position: "before" | "after" =
         event.clientY < rect.top + rect.height / 2 ? "before" : "after";
@@ -287,18 +291,29 @@ export function TodoCalendarView({
     <div className="flex-1 overflow-y-auto bg-background">
       <div className="mx-auto max-w-5xl divide-y divide-border/70 px-6 py-2 pb-12 sm:px-10">
         {days.map((day) => {
-          const dayTasks = tasksByDate.get(day.iso) ?? [];
-          const doneCount = dayTasks.filter((t) => t.status === "done").length;
-          const doneMin = dayTasks.reduce(
-            (sum, t) => sum + (t.status === "done" ? t.estimateMin ?? 0 : 0),
+          const dayItems = itemsByDate.get(day.iso) ?? [];
+          const doneCount = dayItems.filter(
+            (item) => item.kind === "todo" && item.todo.status === "done"
+          ).length;
+          const doneMin = dayItems.reduce(
+            (sum, item) =>
+              sum +
+              (item.kind === "todo" && item.todo.status === "done"
+                ? item.todo.estimateMin ?? 0
+                : 0),
             0
           );
-          const remainingMin = dayTasks.reduce(
-            (sum, t) => sum + (t.status === "done" ? 0 : t.estimateMin ?? 0),
-            0
-          );
+          const remainingMin = dayItems.reduce((sum, item) => {
+            if (item.kind === "scheduled") {
+              return sum + (item.template.estimateMin ?? 0);
+            }
+            return (
+              sum +
+              (item.todo.status === "done" ? 0 : item.todo.estimateMin ?? 0)
+            );
+          }, 0);
           const isPast = day.iso < todayIso;
-          const unfinishedCount = dayTasks.length - doneCount;
+          const unfinishedCount = dayItems.length - doneCount;
           const totalPlannedMin = doneMin + remainingMin;
           const overCapacity =
             dailyCapacityMin !== null &&
@@ -360,10 +375,10 @@ export function TodoCalendarView({
                   </div>
                 </div>
 
-                {dayTasks.length > 0 && (
+                {dayItems.length > 0 && (
                   <div className="space-y-0.5 text-[11px] tabular-nums text-muted-foreground md:mt-2">
                     <p>
-                      {doneCount}/{dayTasks.length} done
+                      {doneCount}/{dayItems.length} done
                       {doneMin > 0 ? ` · ${formatDuration(doneMin)}` : ""}
                     </p>
                     {remainingMin > 0 && (
@@ -393,12 +408,70 @@ export function TodoCalendarView({
 
               {/* Right Unboxed Task Ledger */}
               <div className="min-w-0">
-                {dayTasks.length > 0 ? (
+                {dayItems.length > 0 ? (
                   <ul className="divide-y divide-border/50 border-t border-b border-border/50">
-                    {dayTasks.map((task) => {
+                    {dayItems.map((item) => {
+                      if (item.kind === "scheduled") {
+                        const tpl = item.template;
+                        return (
+                          <li
+                            key={`${day.iso}-tpl-${tpl.id}`}
+                            onClick={() =>
+                              onMaterializeScheduled?.(tpl, day.iso, "edit")
+                            }
+                            className="group -mx-3 flex cursor-pointer items-center gap-3.5 rounded-lg px-3 py-3 transition-colors hover:bg-muted/35"
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onMaterializeScheduled?.(
+                                  tpl,
+                                  day.iso,
+                                  "toggleDone"
+                                );
+                              }}
+                              aria-label="Mark as done"
+                              className={cn(
+                                "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border-[1.75px] bg-transparent transition-colors",
+                                PRIORITY_RING_CLASS[tpl.priority]
+                              )}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <p className="text-[14px] leading-snug font-medium text-foreground">
+                                  {tpl.title}
+                                </p>
+                                <span className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  Daily
+                                </span>
+                                {tpl.streak > 0 && (
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
+                                    <Flame className="size-2.5" />
+                                    {tpl.streak}d
+                                  </span>
+                                )}
+                              </div>
+                              {tpl.description && (
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                  {tpl.description}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2.5">
+                              {tpl.estimateMin && (
+                                <span className="text-xs tabular-nums text-muted-foreground">
+                                  {formatDuration(tpl.estimateMin)}
+                                </span>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      }
+
+                      const task = item.todo;
                       const isDone = task.status === "done";
                       const isDoing = task.status === "in-progress";
-                      const isPreview = task.id < 0;
                       const showBefore =
                         dropHint?.id === task.id &&
                         dropHint.position === "before";
@@ -409,12 +482,12 @@ export function TodoCalendarView({
                       return (
                         <li
                           key={`${day.iso}-${task.id}`}
-                          draggable={!isPreview}
+                          draggable
                           onDragStart={(e) => handleDragStart(e, task.id)}
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (isPreview || draggedId === task.id) return;
+                            if (draggedId === task.id) return;
                             const rect =
                               e.currentTarget.getBoundingClientRect();
                             const position: "before" | "after" =
@@ -441,10 +514,7 @@ export function TodoCalendarView({
                           }}
                           onClick={() => onEditTodo(task)}
                           className={cn(
-                            "group relative -mx-3 flex items-center gap-3.5 rounded-lg px-3 py-3 transition-colors hover:bg-muted/35",
-                            isPreview
-                              ? "cursor-pointer"
-                              : "cursor-grab active:cursor-grabbing",
+                            "group relative -mx-3 flex cursor-grab items-center gap-3.5 rounded-lg px-3 py-3 transition-colors hover:bg-muted/35 active:cursor-grabbing",
                             draggedId === task.id && "opacity-40"
                           )}
                         >
@@ -500,11 +570,6 @@ export function TodoCalendarView({
                               >
                                 {task.title}
                               </p>
-                              {isPreview && (
-                                <span className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                  Daily
-                                </span>
-                              )}
                               {task.streak > 0 && (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-amber-600 dark:text-amber-400">
                                   <Flame className="size-2.5" />
@@ -531,33 +596,31 @@ export function TodoCalendarView({
                               </span>
                             )}
 
-                            {!isPreview && (
-                              <div className="hidden items-center gap-1 group-hover:flex">
-                                <button
-                                  type="button"
-                                  title="Move to next day"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onMoveToDate(task, addDaysIso(day.iso, 1));
-                                  }}
-                                  className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                                >
-                                  Next day
-                                  <ArrowRight className="size-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Delete task"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteRequest(task);
-                                  }}
-                                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
-                                >
-                                  <Trash2 className="size-3.5" />
-                                </button>
-                              </div>
-                            )}
+                            <div className="hidden items-center gap-1 group-hover:flex">
+                              <button
+                                type="button"
+                                title="Move to next day"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMoveToDate(task, addDaysIso(day.iso, 1));
+                                }}
+                                className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                              >
+                                Next day
+                                <ArrowRight className="size-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Delete task"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteRequest(task);
+                                }}
+                                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </li>
                       );

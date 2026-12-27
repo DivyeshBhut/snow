@@ -258,7 +258,9 @@ let activeDb: DatabaseSync | null = null;
 
 export function getDbPath(): string {
   return (
-    process.env.UTILITY_DB_PATH || path.resolve(process.cwd(), "data/utility.db")
+    process.env.SNOW_DB_PATH ||
+    process.env.UTILITY_DB_PATH ||
+    path.resolve(process.cwd(), "data/snow.db")
   );
 }
 

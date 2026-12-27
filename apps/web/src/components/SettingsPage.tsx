@@ -584,7 +584,7 @@ export function SettingsPage({
           </SettingsRow>
           <SettingsRow title="Storage">
             <span className="font-mono text-xs text-foreground">
-              SQLite · utility.db
+              SQLite · snow.db
             </span>
           </SettingsRow>
         </SettingsGroup>

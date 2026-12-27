@@ -54,16 +54,32 @@ function getDesktopPrefsPath(): string {
   return path.join(app.getPath("userData"), "desktop-prefs.json");
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseDesktopPrefs(
+  raw: unknown,
+  fallback: DesktopPrefs
+): DesktopPrefs {
+  if (!isRecord(raw)) return fallback;
+  return {
+    closeToTray:
+      typeof raw.closeToTray === "boolean"
+        ? raw.closeToTray
+        : fallback.closeToTray,
+    openAtLogin:
+      typeof raw.openAtLogin === "boolean"
+        ? raw.openAtLogin
+        : fallback.openAtLogin,
+  };
+}
+
 function loadDesktopPrefs(): void {
   try {
     const raw = fsSync.readFileSync(getDesktopPrefsPath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<DesktopPrefs>;
-    desktopPrefs = {
-      closeToTray:
-        typeof parsed.closeToTray === "boolean" ? parsed.closeToTray : true,
-      openAtLogin:
-        typeof parsed.openAtLogin === "boolean" ? parsed.openAtLogin : false,
-    };
+    const parsed: unknown = JSON.parse(raw);
+    desktopPrefs = parseDesktopPrefs(parsed, desktopPrefs);
   } catch {
     // Missing or invalid prefs file: keep defaults
   }
@@ -85,7 +101,8 @@ function saveDesktopPrefs(): void {
 function loadWindowState(): StoredWindowState | null {
   try {
     const raw = fsSync.readFileSync(getWindowStatePath(), "utf8");
-    const parsed = JSON.parse(raw) as Partial<StoredWindowState>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return null;
     if (
       typeof parsed.width !== "number" ||
       typeof parsed.height !== "number" ||
@@ -216,10 +233,22 @@ async function startLocalApi(): Promise<void> {
   const userDataDir = app.getPath("userData");
   fsSync.mkdirSync(userDataDir, { recursive: true });
 
+  const snowDbPath = path.join(userDataDir, "snow.db");
+  const legacyDbPath = path.join(userDataDir, "utility.db");
+  if (!fsSync.existsSync(snowDbPath) && fsSync.existsSync(legacyDbPath)) {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const src = `${legacyDbPath}${suffix}`;
+      const dest = `${snowDbPath}${suffix}`;
+      if (fsSync.existsSync(src)) {
+        fsSync.renameSync(src, dest);
+      }
+    }
+  }
+
   apiHandle = await mod.startApiServer({
     host: "127.0.0.1",
     port: 0,
-    dbPath: path.join(userDataDir, "utility.db"),
+    dbPath: snowDbPath,
     encryptionKeyFile: path.join(userDataDir, ".encryption-key"),
   });
   apiBaseUrl = `http://127.0.0.1:${apiHandle.port}`;
@@ -332,19 +361,7 @@ ipcMain.handle("window:set-translucent", (_event, rawEnabled: unknown) => {
 ipcMain.handle("settings:get-desktop-prefs", () => desktopPrefs);
 
 ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
-  if (rawPrefs && typeof rawPrefs === "object") {
-    const prefs = rawPrefs as Partial<DesktopPrefs>;
-    desktopPrefs = {
-      closeToTray:
-        typeof prefs.closeToTray === "boolean"
-          ? prefs.closeToTray
-          : desktopPrefs.closeToTray,
-      openAtLogin:
-        typeof prefs.openAtLogin === "boolean"
-          ? prefs.openAtLogin
-          : desktopPrefs.openAtLogin,
-    };
-  }
+  desktopPrefs = parseDesktopPrefs(rawPrefs, desktopPrefs);
   try {
     app.setLoginItemSettings({ openAtLogin: desktopPrefs.openAtLogin });
   } catch {
@@ -356,10 +373,7 @@ ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
 
 ipcMain.handle("notifications:show", (_event, rawPayload: unknown) => {
   if (!Notification.isSupported()) return false;
-  const payload =
-    rawPayload && typeof rawPayload === "object"
-      ? (rawPayload as { title?: unknown; body?: unknown })
-      : {};
+  const payload = isRecord(rawPayload) ? rawPayload : {};
   const title =
     typeof payload.title === "string" && payload.title.trim()
       ? payload.title.trim().slice(0, 120)
