@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/preview.png" alt="Snow Todo Calendar Preview" width="100%" />
+  <img src="docs/assets/preview-v2.png" alt="Snow Todo Calendar Preview" width="100%" />
 </p>
 
 ## Features
