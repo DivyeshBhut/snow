@@ -89,16 +89,37 @@ export function diffJson(
   return [{ path, kind: "changed", before, after }];
 }
 
-export function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
-  if (isPlainObject(value)) {
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      sorted[key] = canonicalizeJson(value[key]);
-    }
-    return sorted;
+export function alignJsonOrder(reference: unknown, target: unknown): unknown {
+  if (Array.isArray(reference) && Array.isArray(target)) {
+    return target.map((value, index) =>
+      index < reference.length ? alignJsonOrder(reference[index], value) : value
+    );
   }
-  return value;
+  if (isPlainObject(reference) && isPlainObject(target)) {
+    const ordered: Record<string, unknown> = {};
+    const has = (record: Record<string, unknown>, key: string) =>
+      Object.prototype.hasOwnProperty.call(record, key);
+    const set = (key: string, value: unknown) => {
+      Object.defineProperty(ordered, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    };
+    for (const key of Object.keys(reference)) {
+      if (has(target, key)) {
+        set(key, alignJsonOrder(reference[key], target[key]));
+      }
+    }
+    for (const key of Object.keys(target)) {
+      if (!has(reference, key)) {
+        set(key, target[key]);
+      }
+    }
+    return ordered;
+  }
+  return target;
 }
 
 export type LineDiffKind = "equal" | "changed" | "removed" | "added";
@@ -412,9 +433,7 @@ export interface SideBySideRow {
 }
 
 function valueToLines(value: unknown): string[] {
-  return (JSON.stringify(canonicalizeJson(value), null, 2) ?? "null").split(
-    "\n"
-  );
+  return (JSON.stringify(value, null, 2) ?? "null").split("\n");
 }
 
 export function diffJsonLines(
@@ -422,7 +441,7 @@ export function diffJsonLines(
   after: unknown
 ): SideBySideRow[] | null {
   const leftLines = valueToLines(before);
-  const rightLines = valueToLines(after);
+  const rightLines = valueToLines(alignJsonOrder(before, after));
   const rows = diffLines(leftLines, rightLines);
   if (!rows) return null;
 

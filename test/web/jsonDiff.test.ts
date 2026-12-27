@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  canonicalizeJson,
+  alignJsonOrder,
   diffJson,
   diffJsonLines,
   diffLines,
@@ -71,10 +71,19 @@ test("paths quote keys that are not identifiers", () => {
   ]);
 });
 
-test("keys sort recursively for stable display", () => {
-  assert.deepEqual(canonicalizeJson({ b: 1, a: { d: 2, c: [3, { f: 4, e: 5 }] } }), {
-    a: { c: [3, { e: 5, f: 4 }], d: 2 },
-    b: 1,
+test("target keys follow reference order with new keys appended", () => {
+  const reference = { id: 1, address: { street: "old", zip: "1" }, tail: true };
+  const target = {
+    tail: true,
+    address: { zip: "1", street: "new", extra: 1 },
+    added: 2,
+    id: 1,
+  };
+  assert.deepEqual(alignJsonOrder(reference, target), {
+    id: 1,
+    address: { street: "new", zip: "1", extra: 1 },
+    tail: true,
+    added: 2,
   });
 });
 
@@ -130,18 +139,26 @@ test("inline diff isolates the changed value", () => {
   });
 });
 
-test("json line view sorts keys and marks changed lines", () => {
-  const rows = diffJsonLines({ b: true, a: 1 }, { a: 2, b: true });
+test("json line view preserves original key order and marks changed lines", () => {
+  const rows = diffJsonLines(
+    { b: true, a: { y: 1, x: "keep" } },
+    { a: { x: "keep", y: 2 }, b: true }
+  );
   assert.ok(rows);
-  assert.equal(rows[1]?.kind, "changed");
-  assert.deepEqual(rows[1]?.left, { number: 2, text: '  "a": 1,' });
-  assert.deepEqual(rows[1]?.right, { number: 2, text: '  "a": 2,' });
-  assert.deepEqual(rows[1]?.inline, {
-    prefix: '  "a": ',
+  const changed = rows.filter((row) => row.kind === "changed");
+  assert.equal(changed.length, 1);
+  assert.deepEqual(changed[0]?.left, { number: 4, text: '    "y": 1,' });
+  assert.deepEqual(changed[0]?.right, { number: 4, text: '    "y": 2,' });
+  assert.deepEqual(changed[0]?.inline, {
+    prefix: '    "y": ',
     before: "1",
     after: "2",
     suffix: ",",
   });
+  assert.deepEqual(
+    rows.slice(1, 4).map((row) => row.left?.text),
+    ['  "b": true,', '  "a": {', '    "y": 1,']
+  );
 });
 
 test("json line view reports no changes for reordered keys", () => {
