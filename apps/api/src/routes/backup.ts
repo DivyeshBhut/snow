@@ -42,6 +42,16 @@ const backupServerSchema = z.object({
   commands: z.string().trim().min(1).max(100_000),
 });
 
+const backupTodoSubtaskSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  done: z.boolean().optional().default(false),
+  completedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+});
+
 const backupTodoSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().max(2000).optional().default(""),
@@ -57,6 +67,12 @@ const backupTodoSchema = z.object({
     .nullable()
     .optional(),
   reminderEnabled: z.boolean().optional(),
+  completedDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  subtasks: z.array(backupTodoSubtaskSchema).max(200).optional(),
   templateTitle: z.string().trim().min(1).max(200).nullable().optional(),
   templateDate: z
     .string()
@@ -187,11 +203,12 @@ router.get("/", (_req, res) => {
 
     const todos = db
       .prepare(
-        "SELECT title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time, reminder_enabled FROM todos ORDER BY position ASC, id DESC"
+        "SELECT id, title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time, reminder_enabled, completed_date FROM todos ORDER BY position ASC, id DESC"
       )
       .all() as Array<
       Pick<
         TodoRow,
+        | "id"
         | "title"
         | "description"
         | "status"
@@ -204,8 +221,32 @@ router.get("/", (_req, res) => {
         | "template_date"
         | "reminder_time"
         | "reminder_enabled"
+        | "completed_date"
       >
     >;
+    const subtaskRows = db
+      .prepare(
+        "SELECT todo_id, title, done, completed_date FROM todo_subtasks ORDER BY todo_id ASC, sort_order ASC, id ASC"
+      )
+      .all() as Array<{
+      todo_id: number;
+      title: string;
+      done: number | boolean;
+      completed_date: string | null;
+    }>;
+    const subtasksByTodoId = new Map<
+      number,
+      Array<{ title: string; done: boolean; completedDate: string | null }>
+    >();
+    for (const st of subtaskRows) {
+      const list = subtasksByTodoId.get(Number(st.todo_id)) ?? [];
+      list.push({
+        title: st.title,
+        done: Boolean(st.done),
+        completedDate: st.completed_date ?? null,
+      });
+      subtasksByTodoId.set(Number(st.todo_id), list);
+    }
     const todoSettings = db
       .prepare(
         "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled FROM todo_settings WHERE id = 1"
@@ -282,6 +323,8 @@ router.get("/", (_req, res) => {
           t.reminder_enabled === undefined
             ? Boolean(t.reminder_time)
             : Boolean(t.reminder_enabled),
+        completedDate: t.completed_date ?? null,
+        subtasks: subtasksByTodoId.get(Number(t.id)) ?? [],
         templateTitle:
           t.template_id !== null && t.template_id !== undefined
             ? templateTitleById.get(Number(t.template_id)) ?? null
@@ -559,7 +602,10 @@ router.post("/import", (req, res) => {
           nextTodoPos = posRow?.next_pos ?? 0;
         }
         const insertTodo = db.prepare(
-          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time, reminder_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time, reminder_enabled, completed_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
+        );
+        const insertSubtask = db.prepare(
+          "INSERT INTO todo_subtasks (todo_id, title, done, completed_date, sort_order) VALUES (?, ?, ?, ?, ?)"
         );
         for (const todo of incomingTodos) {
           const linkedTemplateId = todo.templateTitle
@@ -581,7 +627,7 @@ router.post("/import", (req, res) => {
           existingTodoKeys.add(key);
           if (tplKey) existingTemplateDates.add(tplKey);
 
-          insertTodo.run(
+          const inserted = insertTodo.get(
             todo.title,
             todo.description,
             todo.status,
@@ -594,8 +640,20 @@ router.post("/import", (req, res) => {
             linkedTemplateId,
             templateDate,
             todo.reminderTime ?? null,
-            (todo.reminderEnabled ?? Boolean(todo.reminderTime)) ? 1 : 0
-          );
+            (todo.reminderEnabled ?? Boolean(todo.reminderTime)) ? 1 : 0,
+            todo.completedDate ?? null
+          ) as { id: number } | undefined;
+          if (inserted && todo.subtasks && todo.subtasks.length > 0) {
+            todo.subtasks.forEach((st, idx) => {
+              insertSubtask.run(
+                inserted.id,
+                st.title,
+                st.done ? 1 : 0,
+                st.completedDate ?? null,
+                idx
+              );
+            });
+          }
           importedTodos += 1;
         }
       }

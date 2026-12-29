@@ -1,5 +1,4 @@
 import {
-  CheckSquare,
   DatabaseBackup,
   FolderArchive,
   Info,
@@ -11,7 +10,6 @@ import {
 export type SettingsSection =
   | "appearance"
   | "desktop"
-  | "todo"
   | "compare"
   | "backup"
   | "shortcuts"
@@ -35,12 +33,6 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "Desktop",
     description: "Control tray behavior, startup, and desktop app lifecycle.",
     desktopOnly: true,
-  },
-  {
-    id: "todo",
-    label: "Todo",
-    description:
-      "Manage repeating daily tasks, rollover, calendar defaults, and daily time targets.",
   },
   {
     id: "compare",
@@ -69,11 +61,10 @@ export const SETTINGS_SECTION_META: Record<SettingsSection, SettingsSectionMeta>
   {
     appearance: SETTINGS_SECTIONS[0]!,
     desktop: SETTINGS_SECTIONS[1]!,
-    todo: SETTINGS_SECTIONS[2]!,
-    compare: SETTINGS_SECTIONS[3]!,
-    backup: SETTINGS_SECTIONS[4]!,
-    shortcuts: SETTINGS_SECTIONS[5]!,
-    system: SETTINGS_SECTIONS[6]!,
+    compare: SETTINGS_SECTIONS[2]!,
+    backup: SETTINGS_SECTIONS[3]!,
+    shortcuts: SETTINGS_SECTIONS[4]!,
+    system: SETTINGS_SECTIONS[5]!,
   };
 
 export function SettingsSectionIcon({
@@ -88,8 +79,6 @@ export function SettingsSectionIcon({
       return <Palette className={className} />;
     case "desktop":
       return <Monitor className={className} />;
-    case "todo":
-      return <CheckSquare className={className} />;
     case "compare":
       return <FolderArchive className={className} />;
     case "backup":

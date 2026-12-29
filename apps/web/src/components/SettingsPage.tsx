@@ -10,7 +10,6 @@ import { toast } from "sonner";
 import { z } from "zod";
 import type { MotionLevel, Theme, UiSize } from "@/App";
 import { FixtureProfilesSettings } from "@/components/FixtureProfilesSettings";
-import { TodoSettingsSection } from "@/components/TodoSettingsSection";
 import {
   SETTINGS_SECTION_META,
   type SettingsSection,
@@ -182,11 +181,13 @@ function ToggleSwitch({
   id,
   label,
   checked,
+  disabled = false,
   onCheckedChange,
 }: {
   id: string;
   label: string;
   checked: boolean;
+  disabled?: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
@@ -196,10 +197,13 @@ function ToggleSwitch({
       role="switch"
       aria-label={label}
       aria-checked={checked}
-      onClick={() => onCheckedChange(!checked)}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onCheckedChange(!checked);
+      }}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        checked ? "bg-primary" : "bg-muted-foreground/30"
+        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45",
+        checked && !disabled ? "bg-primary" : "bg-muted-foreground/30"
       )}
     >
       <span
@@ -305,7 +309,7 @@ export function SettingsPage({
       anchor.click();
       URL.revokeObjectURL(url);
       toast.success(
-        `Exported ${data.links.length} links, ${data.servers.length} servers, ${data.todos?.length ?? 0} tasks, ${data.todoTemplates?.length ?? 0} daily tasks, and ${data.fixtureProfiles?.length ?? 0} fixture profiles`
+        `Exported ${data.links.length} links, ${data.servers.length} servers, ${data.todos?.length ?? 0} tasks, and ${data.fixtureProfiles?.length ?? 0} fixture profiles`
       );
     } catch (err) {
       toast.error(
@@ -417,12 +421,19 @@ export function SettingsPage({
           {desktopApi && (
             <SettingsRow
               title="Translucent Sidebar"
-              description="Apply Windows Acrylic blur behind the navigation rail."
+              description={
+                desktopApi.supportsTranslucentSidebar
+                  ? "Apply Windows Acrylic blur behind the navigation rail."
+                  : "Using solid dark fallback — Acrylic blur requires Windows 11 (22H2+) or macOS."
+              }
             >
               <ToggleSwitch
                 id="translucent-sidebar"
                 label="Translucent Sidebar"
-                checked={translucentSidebar}
+                checked={
+                  desktopApi.supportsTranslucentSidebar && translucentSidebar
+                }
+                disabled={!desktopApi.supportsTranslucentSidebar}
                 onCheckedChange={onTranslucentSidebarChange}
               />
             </SettingsRow>
@@ -497,15 +508,13 @@ export function SettingsPage({
         </SettingsGroup>
       )}
 
-      {section === "todo" && <TodoSettingsSection />}
-
       {section === "compare" && <FixtureProfilesSettings />}
 
       {section === "backup" && (
         <SettingsGroup caption="JSON Backup">
           <SettingsRow
             title="Export workspace"
-            description="Download Links, folder order, Servers, Todos, daily task templates, Todo settings, and Testcase Compare profiles & files (passwords and API headers excluded)."
+            description="Download Links, folder order, Servers, Tasks, and Testcase Compare profiles & files (passwords and API headers excluded)."
           >
             <Button
               type="button"
@@ -617,10 +626,6 @@ export function SettingsPage({
               ,{" "}
               <span className="font-semibold text-foreground">
                 {pendingBackup?.todos?.length ?? 0} tasks
-              </span>
-              ,{" "}
-              <span className="font-semibold text-foreground">
-                {pendingBackup?.todoTemplates?.length ?? 0} daily tasks
               </span>
               , and{" "}
               <span className="font-semibold text-foreground">

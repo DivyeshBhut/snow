@@ -12,13 +12,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme="system"
-      position="top-center"
+      position="bottom-center"
       expand={false}
       visibleToasts={3}
       gap={10}
-      offset={14}
+      offset={20}
       closeButton
-      className="toaster group utility-toaster"
+      className="toaster group utility-toaster app-no-drag"
       icons={{
         success: (
           <CheckCircle2Icon className="size-4 text-emerald-600 dark:text-emerald-400" />
@@ -50,7 +50,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-bg": "color-mix(in srgb, var(--popover) 92%, transparent)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
-          "--border-radius": "9999px",
+          "--border-radius": "12px",
         } as React.CSSProperties
       }
       {...props}

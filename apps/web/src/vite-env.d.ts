@@ -18,10 +18,12 @@ export interface DesktopApi {
   toggleMaximizeWindow: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
   isWindowMaximized: () => Promise<boolean>;
-  setTranslucentSidebar: (enabled: boolean) => Promise<{ ok: boolean }>;
+  supportsTranslucentSidebar: boolean;
+  setTranslucentSidebar: (
+    enabled: boolean
+  ) => Promise<{ ok: boolean; supported: boolean }>;
   getDesktopPrefs: () => Promise<DesktopPrefs>;
   setDesktopPrefs: (prefs: Partial<DesktopPrefs>) => Promise<DesktopPrefs>;
-  showNotification: (title: string, body: string) => Promise<boolean>;
   quitApp: () => Promise<void>;
 }
 

@@ -110,7 +110,7 @@ export function CommandPalette({
       {
         id: "page-todo",
         group: "Pages",
-        label: "Go to Todo",
+        label: "Go to Task",
         keywords: "todo tasks kanban board daily focus",
         icon: CheckSquare,
         onSelect: () => closeAndRun(() => onSelectMenu("todo")),

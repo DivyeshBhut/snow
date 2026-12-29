@@ -40,6 +40,16 @@ export const backupDataSchema = z.object({
         estimateMin: z.number().int().positive().nullable().optional(),
         reminderTime: z.string().nullable().optional(),
         reminderEnabled: z.boolean().optional(),
+        completedDate: z.string().nullable().optional(),
+        subtasks: z
+          .array(
+            z.object({
+              title: z.string(),
+              done: z.boolean().optional().default(false),
+              completedDate: z.string().nullable().optional(),
+            })
+          )
+          .optional(),
         templateTitle: z.string().nullable().optional(),
         templateDate: z.string().nullable().optional(),
       })

@@ -5,6 +5,7 @@ import {
   withTransaction,
   type TodoRow,
   type TodoSettingsRow,
+  type TodoSubtaskRow,
   type TodoTemplateRow,
 } from "../db.js";
 import { parseTodoId, parseTodoTemplateId } from "../ids.js";
@@ -38,6 +39,7 @@ const createTodoSchema = z.object({
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
   reminderTime: reminderTimeSchema.nullable().optional(),
   reminderEnabled: z.boolean().optional(),
+  completedDate: isoDateSchema.nullable().optional(),
 });
 
 const updateTodoSchema = z
@@ -52,10 +54,31 @@ const updateTodoSchema = z
     estimateMin: z.number().int().positive().max(1440).nullable().optional(),
     reminderTime: reminderTimeSchema.nullable().optional(),
     reminderEnabled: z.boolean().optional(),
+    completedDate: isoDateSchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields provided to update",
   });
+
+const createSubtaskSchema = z.object({
+  title: z.string().trim().min(1, "Step title is required").max(200),
+});
+
+const updateSubtaskSchema = z
+  .object({
+    title: z.string().trim().min(1, "Step title is required").max(200).optional(),
+    done: z.boolean().optional(),
+    completedDate: isoDateSchema.nullable().optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "No fields provided to update",
+  });
+
+function parsePositiveIntId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
 
 const reorderTodosSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1).max(2000),
@@ -113,7 +136,10 @@ const syncPayloadSchema = z.object({
 });
 
 const SELECT_COLUMNS =
-  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, reminder_time, reminder_enabled, created_at";
+  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, reminder_time, reminder_enabled, completed_date, created_at";
+
+const SUBTASK_COLUMNS =
+  "id, todo_id, title, done, completed_date, sort_order, created_at";
 
 const TEMPLATE_COLUMNS =
   "id, title, description, priority, estimate_min, days_json, enabled, position, reminder_time, reminder_enabled, created_at";
@@ -228,7 +254,49 @@ function computeTemplateStreaks(
   return streaks;
 }
 
-function formatTodo(row: TodoRow, streaks?: Map<number, number>) {
+function formatSubtask(row: TodoSubtaskRow) {
+  return {
+    id: row.id,
+    todoId: row.todo_id,
+    title: row.title,
+    done: Boolean(row.done),
+    completedDate: row.completed_date ?? null,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+  };
+}
+
+function loadSubtasksMap(todoId?: number) {
+  const db = getDb();
+  const rows = (
+    todoId !== undefined
+      ? db
+          .prepare(
+            `SELECT ${SUBTASK_COLUMNS} FROM todo_subtasks WHERE todo_id = ? ORDER BY sort_order ASC, id ASC`
+          )
+          .all(todoId)
+      : db
+          .prepare(
+            `SELECT ${SUBTASK_COLUMNS} FROM todo_subtasks ORDER BY todo_id ASC, sort_order ASC, id ASC`
+          )
+          .all()
+  ) as unknown as TodoSubtaskRow[];
+
+  const map = new Map<number, ReturnType<typeof formatSubtask>[]>();
+  for (const row of rows) {
+    const key = Number(row.todo_id);
+    const list = map.get(key) ?? [];
+    list.push(formatSubtask(row));
+    map.set(key, list);
+  }
+  return map;
+}
+
+function formatTodo(
+  row: TodoRow,
+  streaks?: Map<number, number>,
+  subtasks?: ReturnType<typeof formatSubtask>[]
+) {
   const templateId = row.template_id ?? null;
   return {
     id: row.id,
@@ -248,6 +316,8 @@ function formatTodo(row: TodoRow, streaks?: Map<number, number>) {
       row.reminder_enabled === undefined
         ? Boolean(row.reminder_time)
         : Boolean(row.reminder_enabled),
+    completedDate: row.completed_date ?? null,
+    subtasks: subtasks ?? [],
     streak: templateId !== null ? streaks?.get(templateId) ?? 0 : 0,
     createdAt: row.created_at,
   };
@@ -663,7 +733,12 @@ router.get("/", (_req, res) => {
       )
       .all() as unknown as TodoRow[];
     const streaks = computeTemplateStreaks();
-    res.json(rows.map((row) => formatTodo(row, streaks)));
+    const subtasksMap = loadSubtasksMap();
+    res.json(
+      rows.map((row) =>
+        formatTodo(row, streaks, subtasksMap.get(Number(row.id)) ?? [])
+      )
+    );
   } catch (err) {
     logError("todos_list_failed", err);
     res.status(500).json({ error: "Failed to fetch todos" });
@@ -715,6 +790,7 @@ router.post("/", (req, res) => {
     estimateMin,
     reminderTime,
     reminderEnabled,
+    completedDate,
   } = parsed.data;
   const reminderOn = reminderEnabled ?? Boolean(reminderTime);
   if (reminderOn && !reminderTime) {
@@ -723,12 +799,18 @@ router.post("/", (req, res) => {
       .json({ error: "Reminder time is required when reminder is enabled" });
     return;
   }
+  const nextCompletedDate =
+    completedDate !== undefined
+      ? completedDate
+      : status === "done"
+        ? getLocalTodayIso()
+        : null;
 
   try {
     const row = getDb()
       .prepare(
-        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, reminder_time, reminder_enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, reminder_time, reminder_enabled, completed_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING ${SELECT_COLUMNS}`
       )
       .get(
@@ -741,14 +823,15 @@ router.post("/", (req, res) => {
         pinned ? 1 : 0,
         estimateMin ?? null,
         reminderTime ?? null,
-        reminderOn ? 1 : 0
+        reminderOn ? 1 : 0,
+        nextCompletedDate
       ) as unknown as TodoRow | undefined;
 
     if (!row) {
       res.status(500).json({ error: "Failed to create todo" });
       return;
     }
-    res.status(201).json(formatTodo(row));
+    res.status(201).json(formatTodo(row, undefined, []));
   } catch (err) {
     logError("todo_create_failed", err);
     res.status(500).json({ error: "Failed to create todo" });
@@ -808,12 +891,20 @@ router.patch("/:id", (req, res) => {
       .json({ error: "Reminder time is required when reminder is enabled" });
     return;
   }
+  const nextCompletedDate =
+    data.completedDate !== undefined
+      ? data.completedDate
+      : data.status !== undefined
+        ? data.status === "done"
+          ? existing.completed_date ?? getLocalTodayIso()
+          : null
+        : existing.completed_date ?? null;
 
   try {
     const updated = db
       .prepare(
         `UPDATE todos
-         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?, reminder_time = ?, reminder_enabled = ?
+         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?, reminder_time = ?, reminder_enabled = ?, completed_date = ?
          WHERE id = ?
          RETURNING ${SELECT_COLUMNS}`
       )
@@ -828,6 +919,7 @@ router.patch("/:id", (req, res) => {
         nextEstimate ?? null,
         nextReminderTime,
         nextReminderEnabled ? 1 : 0,
+        nextCompletedDate,
         id
       ) as unknown as TodoRow | undefined;
 
@@ -836,7 +928,10 @@ router.patch("/:id", (req, res) => {
       return;
     }
     const streaks = computeTemplateStreaks();
-    res.json(formatTodo(updated, streaks));
+    const subtasksMap = loadSubtasksMap(Number(updated.id));
+    res.json(
+      formatTodo(updated, streaks, subtasksMap.get(Number(updated.id)) ?? [])
+    );
   } catch (err) {
     logError("todo_update_failed", err);
     res.status(500).json({ error: "Failed to update todo" });
@@ -860,6 +955,142 @@ router.delete("/:id", (req, res) => {
   } catch (err) {
     logError("todo_delete_failed", err);
     res.status(500).json({ error: "Failed to delete todo" });
+  }
+});
+
+// --- Todo Subtasks ---
+router.post("/:id/subtasks", (req, res) => {
+  const todoId = parseTodoId(req.params.id);
+  if (todoId === null) {
+    res.status(400).json({ error: "Invalid todo id" });
+    return;
+  }
+
+  const parsed = createSubtaskSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || "Invalid step payload",
+    });
+    return;
+  }
+
+  const db = getDb();
+  const parent = db
+    .prepare("SELECT id FROM todos WHERE id = ?")
+    .get(todoId) as { id: number } | undefined;
+  if (!parent) {
+    res.status(404).json({ error: "Todo not found" });
+    return;
+  }
+
+  try {
+    const orderRow = db
+      .prepare(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) AS next_order FROM todo_subtasks WHERE todo_id = ?"
+      )
+      .get(todoId) as { next_order: number } | undefined;
+    const row = db
+      .prepare(
+        `INSERT INTO todo_subtasks (todo_id, title, sort_order)
+         VALUES (?, ?, ?)
+         RETURNING ${SUBTASK_COLUMNS}`
+      )
+      .get(todoId, parsed.data.title, orderRow?.next_order ?? 0) as unknown as
+      | TodoSubtaskRow
+      | undefined;
+
+    if (!row) {
+      res.status(500).json({ error: "Failed to add step" });
+      return;
+    }
+    res.status(201).json(formatSubtask(row));
+  } catch (err) {
+    logError("todo_subtask_create_failed", err);
+    res.status(500).json({ error: "Failed to add step" });
+  }
+});
+
+router.patch("/:id/subtasks/:subtaskId", (req, res) => {
+  const todoId = parseTodoId(req.params.id);
+  const subtaskId = parsePositiveIntId(req.params.subtaskId);
+  if (todoId === null || subtaskId === null) {
+    res.status(400).json({ error: "Invalid subtask id" });
+    return;
+  }
+
+  const parsed = updateSubtaskSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || "Invalid step update payload",
+    });
+    return;
+  }
+
+  const db = getDb();
+  const existing = db
+    .prepare(
+      `SELECT ${SUBTASK_COLUMNS} FROM todo_subtasks WHERE id = ? AND todo_id = ?`
+    )
+    .get(subtaskId, todoId) as unknown as TodoSubtaskRow | undefined;
+  if (!existing) {
+    res.status(404).json({ error: "Step not found" });
+    return;
+  }
+
+  const d = parsed.data;
+  const nextDone = d.done !== undefined ? d.done : Boolean(existing.done);
+  const nextCompletedDate =
+    d.completedDate !== undefined
+      ? d.completedDate
+      : d.done !== undefined
+        ? d.done
+          ? existing.completed_date ?? getLocalTodayIso()
+          : null
+        : existing.completed_date ?? null;
+
+  try {
+    const updated = db
+      .prepare(
+        `UPDATE todo_subtasks
+         SET title = ?, done = ?, completed_date = ?
+         WHERE id = ? AND todo_id = ?
+         RETURNING ${SUBTASK_COLUMNS}`
+      )
+      .get(
+        d.title ?? existing.title,
+        nextDone ? 1 : 0,
+        nextCompletedDate,
+        subtaskId,
+        todoId
+      ) as unknown as TodoSubtaskRow;
+
+    res.json(formatSubtask(updated));
+  } catch (err) {
+    logError("todo_subtask_update_failed", err);
+    res.status(500).json({ error: "Failed to update step" });
+  }
+});
+
+router.delete("/:id/subtasks/:subtaskId", (req, res) => {
+  const todoId = parseTodoId(req.params.id);
+  const subtaskId = parsePositiveIntId(req.params.subtaskId);
+  if (todoId === null || subtaskId === null) {
+    res.status(400).json({ error: "Invalid subtask id" });
+    return;
+  }
+
+  try {
+    const result = getDb()
+      .prepare("DELETE FROM todo_subtasks WHERE id = ? AND todo_id = ?")
+      .run(subtaskId, todoId);
+    if (result.changes === 0) {
+      res.status(404).json({ error: "Step not found" });
+      return;
+    }
+    res.status(204).end();
+  } catch (err) {
+    logError("todo_subtask_delete_failed", err);
+    res.status(500).json({ error: "Failed to delete step" });
   }
 });
 

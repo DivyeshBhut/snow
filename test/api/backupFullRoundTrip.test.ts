@@ -82,6 +82,11 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
           dueLabel: "2026-12-28",
           pinned: false,
           estimateMin: 30,
+          completedDate: null,
+          subtasks: [
+            { title: "Step 1", done: true, completedDate: "2026-12-20" },
+            { title: "Step 2", done: false, completedDate: null },
+          ],
           templateTitle: null,
           templateDate: null,
         },
@@ -144,6 +149,12 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
         .templateTitle,
       "Daily Log Check"
     );
+    const cleanupTodo = exported.todos.find(
+      (t: { title: string }) => t.title === "One-off cleanup"
+    );
+    assert.equal(cleanupTodo.subtasks.length, 2);
+    assert.equal(cleanupTodo.subtasks[0].completedDate, "2026-12-20");
+    assert.equal(cleanupTodo.subtasks[1].done, false);
 
     // Merge import same payload -> deduplicates cleanly (0 duplicates inserted)
     const mergeRes = await fetch(`${baseUrl}/api/backup/import`, {

@@ -77,6 +77,17 @@ export interface TodoRow {
   template_date?: string | null;
   reminder_time?: string | null;
   reminder_enabled?: number | boolean;
+  completed_date?: string | null;
+  created_at: string;
+}
+
+export interface TodoSubtaskRow {
+  id: number;
+  todo_id: TodoId;
+  title: string;
+  done: number | boolean;
+  completed_date?: string | null;
+  sort_order: number;
   created_at: string;
 }
 
@@ -91,6 +102,17 @@ export interface TodoTemplateRow {
   position: number;
   reminder_time?: string | null;
   reminder_enabled?: number | boolean;
+  completed_date?: string | null;
+  created_at: string;
+}
+
+export interface TodoSubtaskRow {
+  id: number;
+  todo_id: TodoId;
+  title: string;
+  done: number | boolean;
+  completed_date?: string | null;
+  sort_order: number;
   created_at: string;
 }
 
@@ -250,6 +272,30 @@ export const migrations: Migration[] = [
       `ALTER TABLE todo_templates ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 0;`,
       `UPDATE todos SET reminder_enabled = 1 WHERE reminder_time IS NOT NULL;`,
       `UPDATE todo_templates SET reminder_enabled = 1 WHERE reminder_time IS NOT NULL;`,
+    ],
+  },
+  {
+    version: 7,
+    name: "todo_subtasks_and_completed_date",
+    statements: [
+      `ALTER TABLE todos ADD COLUMN completed_date TEXT;`,
+      `UPDATE todos
+       SET completed_date = CASE
+         WHEN due_label GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN due_label
+         ELSE substr(created_at, 1, 10)
+       END
+       WHERE status = 'done' AND completed_date IS NULL;`,
+      `CREATE TABLE IF NOT EXISTS todo_subtasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        completed_date TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+      `CREATE INDEX IF NOT EXISTS todo_subtasks_todo_sort_idx
+        ON todo_subtasks (todo_id, sort_order ASC, id ASC);`,
     ],
   },
 ];

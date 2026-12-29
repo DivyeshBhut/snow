@@ -13,12 +13,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isActiveMenu, parseMenuHash } from "@/lib/menu";
 import { readStoredString, writeStoredValue } from "@/lib/storage";
-import { getDueReminder } from "@/lib/todoReminders";
-import {
-  getTodoSettings,
-  listTodos,
-  syncDailyTodos,
-} from "@/lib/todosApi";
 import { cn } from "@/lib/utils";
 
 const JsonDiffPage = lazy(() =>
@@ -39,9 +33,9 @@ const SettingsPage = lazy(() =>
     default: m.SettingsPage,
   }))
 );
-const TodoPage = lazy(() =>
-  import("@/components/TodoPage").then((m) => ({
-    default: m.TodoPage,
+const TaskPage = lazy(() =>
+  import("@/components/TaskPage").then((m) => ({
+    default: m.TaskPage,
   }))
 );
 
@@ -53,7 +47,7 @@ const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
   servers: "Servers",
   "json-diff": "JSON Diff",
-  todo: "Todo",
+  todo: "Task",
   settings: "Settings",
 };
 
@@ -185,12 +179,11 @@ export function App() {
   }, [uiSize]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle(
-      "translucent-sidebar",
-      translucentSidebar
-    );
+    const supported = window.desktopApi?.supportsTranslucentSidebar ?? false;
+    const effective = supported && translucentSidebar;
+    document.documentElement.classList.toggle("translucent-sidebar", effective);
     writeStoredValue("utility.translucentSidebar", String(translucentSidebar));
-    void window.desktopApi?.setTranslucentSidebar(translucentSidebar);
+    void window.desktopApi?.setTranslucentSidebar(effective);
   }, [translucentSidebar]);
 
   useEffect(() => {
@@ -210,89 +203,24 @@ export function App() {
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let checking = false;
-
-    async function showNotification(title: string, body: string) {
-      if (window.desktopApi) {
-        return window.desktopApi.showNotification(title, body);
-      }
-      if (typeof Notification === "undefined") return false;
-      let permission = Notification.permission;
-      if (permission === "default") {
-        permission = await Notification.requestPermission();
-      }
-      if (permission !== "granted") return false;
-      new Notification(title, { body });
-      return true;
-    }
-
-    async function checkReminders() {
-      if (checking || cancelled) return;
-      checking = true;
-      try {
-        const now = new Date();
-        const settings = await getTodoSettings();
-        if (cancelled || !settings.notificationsEnabled) return;
-
-        const todayIso = `${now.getFullYear()}-${String(
-          now.getMonth() + 1
-        ).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-        if (readStoredString("utility.todoSyncDate") !== todayIso) {
-          await syncDailyTodos(todayIso).catch(() => null);
-          writeStoredValue("utility.todoSyncDate", todayIso);
-        }
-
-        const todos = await listTodos();
-        if (cancelled) return;
-        for (const todo of todos) {
-          const due = getDueReminder(todo, now);
-          if (!due) continue;
-          const storageKey = `utility.notified.${due.key}`;
-          if (readStoredString(storageKey)) continue;
-          let sent = false;
-          try {
-            sent = await showNotification(
-              due.title,
-              `Due now${due.time ? ` · ${due.time}` : ""}`
-            );
-          } catch {
-            sent = false;
-          }
-          if (sent) writeStoredValue(storageKey, "1");
-        }
-      } catch {
-        // API not ready yet; retry on next tick
-      } finally {
-        checking = false;
-      }
-    }
-
-    void checkReminders();
-    const timer = window.setInterval(() => void checkReminders(), 30_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-
   return (
     <TooltipProvider>
-      <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0">
-        <AppSidebar
-          activeMenu={activeMenu}
-          onSelectMenu={selectMenu}
-          settingsSection={settingsSection}
-          onSelectSettingsSection={setSettingsSection}
-          onCloseSettings={() => setActiveMenu(previousMenu)}
-          expanded={sidebarExpanded}
-          onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
-          mobileOpen={mobileNavOpen}
-          onMobileOpenChange={setMobileNavOpen}
-        />
+      <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0 print:block print:h-auto print:overflow-visible print:bg-white print:p-0">
+        <div className="contents print:hidden">
+          <AppSidebar
+            activeMenu={activeMenu}
+            onSelectMenu={selectMenu}
+            settingsSection={settingsSection}
+            onSelectSettingsSection={setSettingsSection}
+            onCloseSettings={() => setActiveMenu(previousMenu)}
+            expanded={sidebarExpanded}
+            onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
+            mobileOpen={mobileNavOpen}
+            onMobileOpenChange={setMobileNavOpen}
+          />
+        </div>
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:ring-1 md:ring-black/5 dark:md:ring-white/10">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:ring-1 md:ring-black/5 dark:md:ring-white/10 print:block print:overflow-visible print:rounded-none print:bg-white print:ring-0">
           <header
             className={cn(
               "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",
@@ -362,7 +290,7 @@ export function App() {
               }
             >
               {activeMenu === "todo" ? (
-                <TodoPage onOpenMobileNav={() => setMobileNavOpen(true)} />
+                <TaskPage onOpenMobileNav={() => setMobileNavOpen(true)} />
               ) : activeMenu === "links" ? (
                 <LinksPage headerActionsContainer={headerActionsEl} />
               ) : activeMenu === "servers" ? (
@@ -386,7 +314,7 @@ export function App() {
           </main>
         </div>
       </div>
-      <Toaster theme={theme} position="top-center" />
+      <Toaster theme={theme} position="bottom-center" />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

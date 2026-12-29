@@ -5,14 +5,30 @@ import {
   Menu,
   nativeImage,
   net,
-  Notification,
   screen,
   shell,
   Tray,
 } from "electron";
 import fsSync from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+/**
+ * Windows Acrylic blur (`backgroundMaterial: "acrylic"`) only works reliably on
+ * Windows 11 22H2 (build 22621+) and falls back to flat grey on Windows 10 / older builds.
+ */
+function supportsWindowTranslucency(): boolean {
+  if (process.platform === "darwin") return true;
+  if (process.platform === "win32") {
+    const parts = os.release().split(".");
+    const build = Number(parts[2] ?? "0");
+    return Number.isFinite(build) && build >= 22621;
+  }
+  return false;
+}
+
+const TRANSLUCENT_SIDEBAR_SUPPORTED = supportsWindowTranslucency();
 
 interface StoredWindowState {
   width: number;
@@ -39,7 +55,6 @@ let apiHandle: ApiServerHandle | null = null;
 let apiBaseUrl = "";
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let desktopPrefs: DesktopPrefs = { closeToTray: true, openAtLogin: false };
-const activeNotifications = new Set<Notification>();
 
 const TRAY_ICON_DATA_URL =
   "data:image/svg+xml;base64," +
@@ -274,8 +289,10 @@ function createWindow(): void {
     title: "Snow",
     frame: false,
     autoHideMenuBar: true,
-    backgroundColor: "#00000000",
-    ...(process.platform === "win32" ? { backgroundMaterial: "acrylic" } : {}),
+    backgroundColor: TRANSLUCENT_SIDEBAR_SUPPORTED ? "#00000000" : "#111317",
+    ...(process.platform === "win32" && TRANSLUCENT_SIDEBAR_SUPPORTED
+      ? { backgroundMaterial: "acrylic" }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -327,6 +344,10 @@ ipcMain.on("api:get-base-url", (event) => {
   event.returnValue = apiBaseUrl;
 });
 
+ipcMain.on("window:supports-translucent", (event) => {
+  event.returnValue = TRANSLUCENT_SIDEBAR_SUPPORTED;
+});
+
 ipcMain.handle("window:minimize", () => {
   mainWindow?.minimize();
 });
@@ -349,7 +370,10 @@ ipcMain.handle("window:is-maximized", () => mainWindow?.isMaximized() ?? false);
 
 ipcMain.handle("window:set-translucent", (_event, rawEnabled: unknown) => {
   const enabled = Boolean(rawEnabled);
-  if (!mainWindow) return { ok: false };
+  if (!mainWindow) return { ok: false, supported: TRANSLUCENT_SIDEBAR_SUPPORTED };
+  if (!TRANSLUCENT_SIDEBAR_SUPPORTED) {
+    return { ok: true, supported: false };
+  }
   try {
     if (process.platform === "win32") {
       mainWindow.setBackgroundColor("#00000000");
@@ -360,7 +384,7 @@ ipcMain.handle("window:set-translucent", (_event, rawEnabled: unknown) => {
   } catch {
     // Platform or OS build may not support material changes
   }
-  return { ok: true };
+  return { ok: true, supported: true };
 });
 
 ipcMain.handle("settings:get-desktop-prefs", () => desktopPrefs);
@@ -374,41 +398,6 @@ ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
   }
   saveDesktopPrefs();
   return desktopPrefs;
-});
-
-ipcMain.handle("notifications:show", (_event, rawPayload: unknown) => {
-  if (!Notification.isSupported()) return false;
-  const payload = isRecord(rawPayload) ? rawPayload : {};
-  const title =
-    typeof payload.title === "string" && payload.title.trim()
-      ? payload.title.trim().slice(0, 120)
-      : "Snow";
-  const body =
-    typeof payload.body === "string" ? payload.body.slice(0, 500) : "";
-  const iconPath = getWindowIconPath();
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const finish = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      resolve(ok);
-    };
-    const notification = new Notification({
-      title,
-      body,
-      ...(iconPath ? { icon: iconPath } : {}),
-    });
-    activeNotifications.add(notification);
-    notification.on("click", () => showMainWindow());
-    notification.on("show", () => finish(true));
-    notification.on("failed", () => {
-      activeNotifications.delete(notification);
-      finish(false);
-    });
-    notification.on("close", () => activeNotifications.delete(notification));
-    notification.show();
-    setTimeout(() => finish(false), 5000);
-  });
 });
 
 ipcMain.handle("window:quit", () => {

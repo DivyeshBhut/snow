@@ -278,3 +278,100 @@ test("todo settings, daily templates, deduplicated sync, rollover, and reorder",
     );
   });
 });
+
+test("todo subtasks CRUD, dated completion, and completedDate lifecycle", async () => {
+  await withTodosServer(async (baseUrl) => {
+    const course = await fetch(`${baseUrl}/api/todos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Complete TypeScript Course",
+        dueLabel: "2026-12-29",
+      }),
+    }).then((r) => r.json());
+    assert.equal(course.completedDate, null);
+    assert.deepEqual(course.subtasks, []);
+
+    const stepRes = await fetch(`${baseUrl}/api/todos/${course.id}/subtasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Part 1 — Generics" }),
+    });
+    assert.equal(stepRes.status, 201);
+    const step = await stepRes.json();
+    assert.equal(step.done, false);
+    assert.equal(step.completedDate, null);
+
+    // Toggle done with explicit past date
+    const doneStep = await fetch(
+      `${baseUrl}/api/todos/${course.id}/subtasks/${step.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: true, completedDate: "2026-12-09" }),
+      }
+    ).then((r) => r.json());
+    assert.equal(doneStep.done, true);
+    assert.equal(doneStep.completedDate, "2026-12-09");
+
+    // Verify GET /api/todos returns the nested subtask with its date
+    const allTodos = await fetch(`${baseUrl}/api/todos`).then((r) => r.json());
+    const fetchedCourse = allTodos.find(
+      (t: { id: number }) => t.id === course.id
+    );
+    assert.equal(fetchedCourse.subtasks.length, 1);
+    assert.equal(fetchedCourse.subtasks[0].completedDate, "2026-12-09");
+
+    // Uncheck step -> clears completedDate
+    const undoneStep = await fetch(
+      `${baseUrl}/api/todos/${course.id}/subtasks/${step.id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: false }),
+      }
+    ).then((r) => r.json());
+    assert.equal(undoneStep.done, false);
+    assert.equal(undoneStep.completedDate, null);
+
+    // Mark parent done -> auto-stamps completedDate; uncheck -> clears it
+    const completedCourse = await fetch(`${baseUrl}/api/todos/${course.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "done" }),
+    }).then((r) => r.json());
+    assert.match(completedCourse.completedDate, /^\d{4}-\d{2}-\d{2}$/);
+
+    const reopenedCourse = await fetch(`${baseUrl}/api/todos/${course.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "todo" }),
+    }).then((r) => r.json());
+    assert.equal(reopenedCourse.completedDate, null);
+
+    // Delete subtask
+    const delStep = await fetch(
+      `${baseUrl}/api/todos/${course.id}/subtasks/${step.id}`,
+      { method: "DELETE" }
+    );
+    assert.equal(delStep.status, 204);
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/todos/${course.id}/subtasks/${step.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+      404
+    );
+
+    // Invalid subtask ID returns 400
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/todos/${course.id}/subtasks/abc`, {
+          method: "DELETE",
+        })
+      ).status,
+      400
+    );
+  });
+});

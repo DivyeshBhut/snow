@@ -46,7 +46,7 @@ const TOP_ITEMS: ReadonlyArray<{
   { id: "links", label: "Links", icon: Link2 },
   { id: "servers", label: "Servers", icon: Server },
   { id: "json-diff", label: "JSON Diff", icon: FileJson },
-  { id: "todo", label: "Todo", icon: CheckSquare },
+  { id: "todo", label: "Task", icon: CheckSquare },
 ];
 
 function RailTooltip({
