@@ -12,7 +12,19 @@ import {
 import { parseFixtureProfileId } from "../ids.js";
 import { logError } from "../logger.js";
 
-const router = Router();
+export type FetchLike = (
+  input: string | URL,
+  init?: RequestInit
+) => Promise<Response>;
+
+const REQUEST_ID_PLACEHOLDER_RE = /\{\{?\s*request[_-]?id\s*\}?\}/gi;
+
+export function applyRequestIdTemplate(
+  template: string,
+  replacement: string
+): string {
+  return template.replace(REQUEST_ID_PLACEHOLDER_RE, () => replacement);
+}
 
 const headersRecordSchema = z.record(z.string(), z.string());
 
@@ -47,14 +59,130 @@ const compareInputSchema = z.object({
   requestId: z.string().trim().min(1, "Request ID is required").max(500),
 });
 
-function parseHeadersJson(raw: string): Record<string, string> {
+type HeadersParseResult =
+  | { ok: true; headers: Record<string, string> }
+  | { ok: false; error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function truncateText(text: string, maxLength: number): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1)}…`;
+}
+
+export function summarizeHttpError({
+  status,
+  statusText,
+  body,
+  contentType,
+  url,
+}: {
+  status: number;
+  statusText: string;
+  body: string;
+  contentType: string | null;
+  url: string;
+}): string {
+  const label = `HTTP ${status}${statusText ? ` ${statusText}` : ""}`;
+  const target = safeUrlLabel(url);
+  const trimmed = body.trim();
+  if (!trimmed) {
+    return `${label} from ${target}`;
+  }
+
+  const looksHtml =
+    (contentType?.toLowerCase().includes("text/html") ?? false) ||
+    /^(<!doctype|<html)\b/i.test(trimmed);
+  if (looksHtml) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch?.[1]
+      ? truncateText(titleMatch[1].replace(/<[^>]+>/g, ""), 80)
+      : "";
+    return title
+      ? `${label} from ${target}: ${title}`
+      : `${label} from ${target} (HTML response)`;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed)) {
+      for (const key of ["error", "message", "detail"]) {
+        const val = parsed[key];
+        if (typeof val === "string" && val.trim()) {
+          return `${label} from ${target}: ${truncateText(val, 140)}`;
+        }
+      }
+    }
+  } catch {
+    // Non-JSON body
+  }
+
+  return `${label} from ${target}: ${truncateText(trimmed, 120)}`;
+}
+
+export function formatFetchError(err: unknown, url: string): string {
+  const target = safeUrlLabel(url);
+  if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
+    return `Request timed out after 30s (${target})`;
+  }
+
+  const baseMessage =
+    err instanceof Error && err.message ? err.message : "Failed to reach endpoint";
+  const cause = err instanceof Error ? err.cause : undefined;
+  let causeDetail = "";
+  if (isRecord(cause)) {
+    const code = typeof cause.code === "string" ? cause.code : "";
+    const msg = typeof cause.message === "string" ? cause.message : "";
+    if (code && msg && !msg.includes(code)) {
+      causeDetail = `${code}: ${msg}`;
+    } else {
+      causeDetail = code || msg;
+    }
+  } else if (cause instanceof Error && cause.message) {
+    causeDetail = cause.message;
+  }
+
+  if (causeDetail) {
+    return `Could not reach ${target} (${truncateText(causeDetail, 120)})`;
+  }
+  return `Could not reach ${target}: ${truncateText(baseMessage, 120)}`;
+}
+
+function safeUrlLabel(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return truncateText(rawUrl, 80);
+  }
+}
+
+function parseHeadersResult(raw: string): HeadersParseResult {
   try {
     const decrypted = raw ? decryptSecret(raw) : "{}";
     const parsed = headersRecordSchema.safeParse(JSON.parse(decrypted));
-    return parsed.success ? parsed.data : {};
-  } catch {
-    return {};
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: "Saved headers have an invalid format. Re-save them in Settings.",
+      };
+    }
+    return { ok: true, headers: parsed.data };
+  } catch (err) {
+    logError("fixture_headers_decrypt_failed", err);
+    return {
+      ok: false,
+      error: "Could not decrypt saved headers. Re-save them in Settings.",
+    };
   }
+}
+
+function parseHeadersJson(raw: string): Record<string, string> {
+  const result = parseHeadersResult(raw);
+  return result.ok ? result.headers : {};
 }
 
 function serializeHeaders(headers: Record<string, string>): string {
@@ -124,7 +252,10 @@ export function extractFixturesFromZip(
   return extracted;
 }
 
-router.get("/profiles", (_req, res) => {
+export function createFixturesRouter(fetcher: FetchLike = globalThis.fetch) {
+  const router = Router();
+
+  router.get("/profiles", (_req, res) => {
   try {
     const rows = getDb()
       .prepare(
@@ -385,13 +516,20 @@ router.post("/compare", async (req, res) => {
   }
 
   const encodedId = encodeURIComponent(requestId);
-  const targetUrl = profile.url_template.replaceAll("{{requestId}}", encodedId);
-  const headers = parseHeadersJson(profile.headers_json);
+  const targetUrl = applyRequestIdTemplate(profile.url_template, encodedId);
+  const headersResult = parseHeadersResult(profile.headers_json);
+  if (!headersResult.ok) {
+    res.status(500).json({ error: headersResult.error });
+    return;
+  }
+  const headers = { ...headersResult.headers };
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
   const init: RequestInit = {
     method: profile.method === "POST" ? "POST" : "GET",
     headers,
-    signal: AbortSignal.timeout(30_000),
+    signal: controller.signal,
   };
 
   if (init.method === "POST") {
@@ -402,17 +540,25 @@ router.post("/compare", async (req, res) => {
       headers["Content-Type"] = "application/json";
     }
     const jsonEscapedId = JSON.stringify(requestId).slice(1, -1);
-    const rawBody = (profile.body_template || '{"requestId":"{{requestId}}"}')
-      .replaceAll("{{requestId}}", jsonEscapedId);
+    const rawBody = applyRequestIdTemplate(
+      profile.body_template || '{"requestId":"{{requestId}}"}',
+      jsonEscapedId
+    );
     init.body = rawBody;
   }
 
   try {
-    const response = await fetch(targetUrl, init);
+    const response = await fetcher(targetUrl, init);
     const actualText = await response.text();
     if (!response.ok) {
       res.status(502).json({
-        error: `Endpoint returned HTTP ${response.status}${actualText ? `: ${actualText.slice(0, 200)}` : ""}`,
+        error: summarizeHttpError({
+          status: response.status,
+          statusText: response.statusText,
+          body: actualText,
+          contentType: response.headers.get("content-type"),
+          url: targetUrl,
+        }),
       });
       return;
     }
@@ -424,10 +570,19 @@ router.post("/compare", async (req, res) => {
       status: response.status,
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to reach endpoint";
-    res.status(502).json({ error: `Endpoint request failed: ${message}` });
+    logError("fixture_compare_failed", err, {
+      profileId,
+      fileId,
+      method: init.method,
+      target: safeUrlLabel(targetUrl),
+    });
+    res.status(502).json({ error: formatFetchError(err, targetUrl) });
+  } finally {
+    clearTimeout(timer);
   }
 });
 
-export default router;
+  return router;
+}
+
+export default createFixturesRouter();

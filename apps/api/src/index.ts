@@ -7,7 +7,7 @@ import cors from "cors";
 import { closeDb, getDb, initDb } from "./db.js";
 import { logError, logInfo } from "./logger.js";
 import backupRouter from "./routes/backup.js";
-import fixturesRouter from "./routes/fixtures.js";
+import { createFixturesRouter, type FetchLike } from "./routes/fixtures.js";
 import linksRouter from "./routes/links.js";
 import serversRouter, { abortActiveRun } from "./routes/servers.js";
 import todosRouter from "./routes/todos.js";
@@ -18,6 +18,7 @@ export interface StartApiServerOptions {
   dbPath?: string;
   encryptionKeyFile?: string;
   serveWebDir?: string;
+  fetcher?: FetchLike;
 }
 
 export interface ApiServerHandle {
@@ -69,7 +70,7 @@ export async function startApiServer(
   app.use("/api/links", linksRouter);
   app.use("/api/servers", serversRouter);
   app.use("/api/backup", backupRouter);
-  app.use("/api/fixtures", fixturesRouter);
+  app.use("/api/fixtures", createFixturesRouter(options.fetcher));
   app.use("/api/todos", todosRouter);
 
   if (options.serveWebDir) {

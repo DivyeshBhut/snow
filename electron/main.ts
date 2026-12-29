@@ -4,6 +4,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
   Notification,
   screen,
   shell,
@@ -227,6 +228,7 @@ async function startLocalApi(): Promise<void> {
       port: number;
       dbPath: string;
       encryptionKeyFile: string;
+      fetcher?: (input: string | URL, init?: RequestInit) => Promise<Response>;
     }) => Promise<ApiServerHandle>;
   };
 
@@ -250,6 +252,9 @@ async function startLocalApi(): Promise<void> {
     port: 0,
     dbPath: snowDbPath,
     encryptionKeyFile: path.join(userDataDir, ".encryption-key"),
+    // Use Chromium's network stack so corporate proxies and Windows root CAs work.
+    fetcher: (input, init) =>
+      net.fetch(typeof input === "string" ? input : input.toString(), init),
   });
   apiBaseUrl = `http://127.0.0.1:${apiHandle.port}`;
 }

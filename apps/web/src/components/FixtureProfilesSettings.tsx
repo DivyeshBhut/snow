@@ -40,6 +40,22 @@ import {
 } from "@/lib/fixturesApi";
 import { cn } from "@/lib/utils";
 
+const REQUEST_ID_PLACEHOLDER_RE = /\{\{?\s*request[_-]?id\s*\}?\}/gi;
+
+function previewUrlTemplate(template: string): {
+  preview: string;
+  hasPlaceholder: boolean;
+} {
+  const trimmed = template.trim();
+  const hasPlaceholder = new RegExp(REQUEST_ID_PLACEHOLDER_RE.source, "i").test(
+    trimmed
+  );
+  return {
+    preview: trimmed.replace(REQUEST_ID_PLACEHOLDER_RE, "REQ-123"),
+    hasPlaceholder,
+  };
+}
+
 function formatHeadersText(headers: Record<string, string>): string {
   return Object.entries(headers)
     .map(([k, v]) => `${k}: ${v}`)
@@ -118,7 +134,7 @@ export function FixtureProfilesSettings() {
     setEditingProfile(null);
     setFormName("");
     setFormMethod("GET");
-    setFormUrl("https://api.example.com/result/{{requestId}}");
+    setFormUrl("");
     setFormBody('{"requestId":"{{requestId}}"}');
     setFormHeaders("");
     setDialogOpen(true);
@@ -402,6 +418,19 @@ export function FixtureProfilesSettings() {
                 className="font-mono text-xs"
                 required
               />
+              {formUrl.trim() && (() => {
+                const { preview, hasPlaceholder } = previewUrlTemplate(formUrl);
+                return hasPlaceholder ? (
+                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    Preview: {preview}
+                  </p>
+                ) : formMethod === "GET" ? (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    No <code>{"{{requestId}}"}</code> placeholder found — every
+                    fetch will hit this exact URL.
+                  </p>
+                ) : null;
+              })()}
             </div>
 
             {formMethod === "POST" && (
