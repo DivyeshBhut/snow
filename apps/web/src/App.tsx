@@ -205,22 +205,20 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0 print:block print:h-auto print:overflow-visible print:bg-white print:p-0">
-        <div className="contents print:hidden">
-          <AppSidebar
-            activeMenu={activeMenu}
-            onSelectMenu={selectMenu}
-            settingsSection={settingsSection}
-            onSelectSettingsSection={setSettingsSection}
-            onCloseSettings={() => setActiveMenu(previousMenu)}
-            expanded={sidebarExpanded}
-            onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
-            mobileOpen={mobileNavOpen}
-            onMobileOpenChange={setMobileNavOpen}
-          />
-        </div>
+      <div className="flex h-svh w-full overflow-hidden bg-[var(--window)] md:p-1.5 md:pl-0">
+        <AppSidebar
+          activeMenu={activeMenu}
+          onSelectMenu={selectMenu}
+          settingsSection={settingsSection}
+          onSelectSettingsSection={setSettingsSection}
+          onCloseSettings={() => setActiveMenu(previousMenu)}
+          expanded={sidebarExpanded}
+          onToggleExpand={() => setSidebarExpanded((prev) => !prev)}
+          mobileOpen={mobileNavOpen}
+          onMobileOpenChange={setMobileNavOpen}
+        />
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:ring-1 md:ring-black/5 dark:md:ring-white/10 print:block print:overflow-visible print:rounded-none print:bg-white print:ring-0">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-xl md:ring-1 md:ring-black/5 dark:md:ring-white/10">
           <header
             className={cn(
               "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",

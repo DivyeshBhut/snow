@@ -15,7 +15,6 @@ import {
   ChevronRight,
   ChevronUp,
   ExternalLink,
-  FileText,
   GripVertical,
   History,
   Inbox,
@@ -25,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { TaskReportsView } from "@/components/TaskReportsView";
 import { WindowControls } from "@/components/WindowControls";
 import type { TaskId } from "@/lib/ids";
 import {
@@ -42,7 +40,7 @@ import {
 } from "@/lib/tasksApi";
 import { cn } from "@/lib/utils";
 
-type RailView = "today" | "later" | "log" | "reports";
+type RailView = "today" | "later" | "log";
 
 interface TaskPageProps {
   onOpenMobileNav?: () => void;
@@ -305,7 +303,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
 
       if (inEditable || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if ((e.key === "n" || e.key === "/") && view !== "log" && view !== "reports") {
+      if ((e.key === "n" || e.key === "/") && view !== "log") {
         e.preventDefault();
         captureInputRef.current?.focus();
       } else if (e.key === "1") {
@@ -314,8 +312,6 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
         setView("later");
       } else if (e.key === "3") {
         setView("log");
-      } else if (e.key === "4") {
-        setView("reports");
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -1292,9 +1288,9 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 bg-background print:block print:h-auto print:bg-white">
+    <div className="flex h-full min-h-0 bg-background">
       {/* Calm internal rail */}
-      <aside className="hidden w-[224px] shrink-0 flex-col border-r border-border/40 bg-muted/15 px-3.5 py-6 sm:flex print:hidden">
+      <aside className="hidden w-[224px] shrink-0 flex-col border-r border-border/40 bg-muted/15 px-3.5 py-6 sm:flex">
         <div className="space-y-1">
           {(
             [
@@ -1368,25 +1364,12 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setView("reports")}
-            className={cn(
-              "flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-[14.5px] transition-colors",
-              view === "reports"
-                ? "bg-foreground/[0.08] font-medium text-foreground"
-                : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
-            )}
-          >
-            <FileText className="size-[18px] shrink-0" />
-            <span className="flex-1 text-left">Reports</span>
-          </button>
         </div>
       </aside>
 
       {/* Open borderless canvas */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="app-drag flex h-11 shrink-0 items-center justify-between px-4 print:hidden">
+        <header className="app-drag flex h-11 shrink-0 items-center justify-between px-4">
           <div className="app-no-drag flex items-center gap-2 sm:hidden">
             {onOpenMobileNav && (
               <button
@@ -1398,7 +1381,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
                 <Menu className="size-4" />
               </button>
             )}
-            {(["today", "later", "log", "reports"] as const).map((id) => (
+            {(["today", "later", "log"] as const).map((id) => (
               <button
                 key={id}
                 type="button"
@@ -1420,16 +1403,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-20 sm:px-14 print:overflow-visible print:p-0">
-          {view === "reports" ? (
-            loading ? (
-              <p className="mx-auto max-w-[660px] py-12 text-sm text-muted-foreground">
-                Loading…
-              </p>
-            ) : (
-              <TaskReportsView tasks={tasks} todayIso={todayIso} />
-            )
-          ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-20 sm:px-14">
           <div className="mx-auto max-w-[620px]">
             {loading ? (
               <p className="py-12 text-sm text-muted-foreground">Loading…</p>
@@ -1722,7 +1696,6 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
               </>
             )}
           </div>
-          )}
         </div>
       </div>
     </div>
