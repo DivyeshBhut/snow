@@ -3,12 +3,12 @@ import {
   CopyPlus,
   Loader2,
   MoreHorizontal,
-  PanelTop,
   Pencil,
   Play,
   PlugZap,
   Server as ServerIcon,
   Square,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HoverTooltip } from "@/components/ui/tooltip";
 import { WindowControls } from "@/components/WindowControls";
 import type { Server } from "@/lib/serversApi";
 import { getRunBadgePresentation, type DisplayedRun } from "./serverRunUtils";
@@ -28,45 +27,37 @@ import { getRunBadgePresentation, type DisplayedRun } from "./serverRunUtils";
 interface ServerDetailHeaderProps {
   server: Server;
   displayedRun?: DisplayedRun;
-  commandsDirty: boolean;
-  savingCommands: boolean;
   isRunning: boolean;
   isAnyRunning: boolean;
   stopping: boolean;
   testing: boolean;
   duplicating: boolean;
-  commandsCollapsed: boolean;
-  onSaveCommands: () => void;
   onStop: () => void;
   onRun: () => void;
   onTest: () => void;
   onCopySsh: () => void;
+  onOpenCommands: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-  onToggleCommandsCollapse: () => void;
 }
 
 export function ServerDetailHeader({
   server,
   displayedRun,
-  commandsDirty,
-  savingCommands,
   isRunning,
   isAnyRunning,
   stopping,
   testing,
   duplicating,
-  commandsCollapsed,
-  onSaveCommands,
   onStop,
   onRun,
   onTest,
   onCopySsh,
+  onOpenCommands,
   onEdit,
   onDuplicate,
   onDelete,
-  onToggleCommandsCollapse,
 }: ServerDetailHeaderProps) {
   return (
     <div className="app-drag flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-5">
@@ -86,24 +77,13 @@ export function ServerDetailHeader({
           })()}
       </div>
 
-      <div className="app-no-drag flex shrink-0 items-center gap-1.5">
-        {commandsDirty && !isRunning && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={savingCommands}
-            onClick={onSaveCommands}
-          >
-            {savingCommands ? "Saving..." : "Save"}
-          </Button>
-        )}
+      <div className="app-no-drag flex shrink-0 items-center gap-2">
         {isRunning ? (
           <Button
             type="button"
             size="sm"
-            variant="destructive"
-            className="gap-1.5"
+            variant="outline"
+            className="h-8 gap-1.5 rounded-lg border-rose-500/35 bg-rose-500/15 px-3.5 text-[12.5px] font-medium text-rose-600 shadow-none hover:bg-rose-500/20 hover:text-rose-600 dark:text-rose-300 dark:hover:text-rose-200"
             onClick={onStop}
             disabled={stopping}
           >
@@ -118,11 +98,12 @@ export function ServerDetailHeader({
           <Button
             type="button"
             size="sm"
-            className="gap-1.5"
+            variant="outline"
+            className="h-8 gap-1.5 rounded-lg border-border/80 bg-muted/35 px-3.5 text-[12.5px] font-medium text-foreground shadow-none hover:bg-foreground/[0.06]"
             onClick={onRun}
             disabled={isAnyRunning}
           >
-            <Play className="size-3.5" />
+            <Play className="size-3 fill-current text-[#6b8fd4] dark:text-[#9eb7e5]" />
             Run
           </Button>
         )}
@@ -130,10 +111,10 @@ export function ServerDetailHeader({
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="icon-sm"
               aria-label="Server actions"
-              className="text-muted-foreground hover:text-foreground"
+              className="size-8 rounded-lg border-border/80 bg-muted/35 text-muted-foreground shadow-none hover:bg-foreground/[0.06] hover:text-foreground"
             >
               <MoreHorizontal className="size-4" />
             </Button>
@@ -146,6 +127,10 @@ export function ServerDetailHeader({
             <DropdownMenuItem onClick={onCopySsh}>
               <Copy className="size-3.5" />
               Copy SSH command
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onOpenCommands}>
+              <Terminal className="size-3.5" />
+              Commands
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onEdit}>
               <Pencil className="size-3.5" />
@@ -165,26 +150,6 @@ export function ServerDetailHeader({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <HoverTooltip
-          label={
-            commandsCollapsed ? "Expand Commands" : "Collapse Commands"
-          }
-          side="bottom"
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-7 text-muted-foreground"
-            onClick={onToggleCommandsCollapse}
-            aria-label={
-              commandsCollapsed ? "Expand Commands" : "Collapse Commands"
-            }
-            aria-expanded={!commandsCollapsed}
-          >
-            <PanelTop className="size-3.5" />
-          </Button>
-        </HoverTooltip>
         <div className="hidden md:flex">
           <WindowControls />
         </div>

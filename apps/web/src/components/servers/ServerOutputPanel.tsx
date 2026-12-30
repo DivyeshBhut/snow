@@ -5,7 +5,6 @@ import {
   Copy,
   Eraser,
   History,
-  PanelBottom,
   Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -27,7 +26,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HoverTooltip } from "@/components/ui/tooltip";
 import type { ServerId, ServerRunId } from "@/lib/ids";
 import type { ServerRun } from "@/lib/serversApi";
 import type { TerminalSegment } from "@/lib/terminalOutput";
@@ -60,12 +58,10 @@ interface ServerOutputPanelProps {
   loadingRunId: ServerRunId | null;
   formattedOutput: string;
   terminalSegments: TerminalSegment[];
-  collapsed: boolean;
   outputRef: RefObject<HTMLPreElement | null>;
   onOutputScroll: () => void;
   onSelectHistoryRun: (serverId: ServerId, item: ServerRun) => void;
   onClear: (serverId: ServerId) => void;
-  onToggleCollapse: () => void;
 }
 
 export function ServerOutputPanel({
@@ -77,12 +73,10 @@ export function ServerOutputPanel({
   loadingRunId,
   formattedOutput,
   terminalSegments,
-  collapsed,
   outputRef,
   onOutputScroll,
   onSelectHistoryRun,
   onClear,
-  onToggleCollapse,
 }: ServerOutputPanelProps) {
   const [showAllRuns, setShowAllRuns] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -93,14 +87,7 @@ export function ServerOutputPanel({
   }, [activeServerId]);
 
   return (
-    <div
-      className={cn(
-        "flex flex-col bg-[#16181c] text-zinc-100",
-        collapsed
-          ? "shrink-0 border-t border-border/60"
-          : "min-h-52 flex-1 lg:min-h-0"
-      )}
-    >
+    <div className="flex min-h-0 flex-1 flex-col bg-[#16181c] text-zinc-100">
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-5 text-xs text-zinc-400">
         <span className="flex items-center gap-2">
           <Terminal className="size-3.5 shrink-0" />
@@ -206,7 +193,7 @@ export function ServerOutputPanel({
                 </span>
               );
             })()}
-          {formattedOutput && !collapsed && (
+          {formattedOutput && (
             <button
               type="button"
               onClick={() => {
@@ -219,44 +206,23 @@ export function ServerOutputPanel({
               Copy
             </button>
           )}
-          {displayedRun &&
-            displayedRun.status !== "running" &&
-            !collapsed && (
-              <button
-                type="button"
-                onClick={() => setClearConfirmOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
-              >
-                <Eraser className="size-3" />
-                Clear
-              </button>
-            )}
-          <HoverTooltip
-            label={collapsed ? "Expand Terminal Output" : "Collapse Terminal Output"}
-            side="top"
-          >
-            <Button
+          {displayedRun && displayedRun.status !== "running" && (
+            <button
               type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 dark:hover:bg-white/10"
-              onClick={onToggleCollapse}
-              aria-label={
-                collapsed ? "Expand Terminal Output" : "Collapse Terminal Output"
-              }
-              aria-expanded={!collapsed}
+              onClick={() => setClearConfirmOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1 text-zinc-400 hover:text-zinc-200"
             >
-              <PanelBottom className="size-3.5" />
-            </Button>
-          </HoverTooltip>
+              <Eraser className="size-3" />
+              Clear
+            </button>
+          )}
         </div>
       </div>
-      {!collapsed && (
-        <pre
-          ref={outputRef}
-          onScroll={onOutputScroll}
-          className="min-h-0 flex-1 overflow-auto px-5 py-3 font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap [font-variant-ligatures:none]"
-        >
+      <pre
+        ref={outputRef}
+        onScroll={onOutputScroll}
+        className="min-h-0 flex-1 overflow-auto px-5 py-3 font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap [font-variant-ligatures:none]"
+      >
           {loadingRunId !== null &&
           loadingRunId === selectedHistoryRun?.id &&
           !activeRun
@@ -276,8 +242,7 @@ export function ServerOutputPanel({
                   ? "Connecting..."
                   : "No output."
               : "Click Run to execute these commands and stream output here."}
-        </pre>
-      )}
+      </pre>
 
       <AlertDialog
         open={clearConfirmOpen}

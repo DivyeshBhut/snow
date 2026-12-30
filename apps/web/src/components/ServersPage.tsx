@@ -12,20 +12,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { WindowControls } from "@/components/WindowControls";
-import { ServerCommandsEditor } from "@/components/servers/ServerCommandsEditor";
+import { ServerCommandsDialog } from "@/components/servers/ServerCommandsDialog";
 import { ServerDetailHeader } from "@/components/servers/ServerDetailHeader";
 import { ServerFormDialog } from "@/components/servers/ServerFormDialog";
 import { ServerOutputPanel } from "@/components/servers/ServerOutputPanel";
 import { ServersSidebar } from "@/components/servers/ServersSidebar";
-import {
-  MAX_SPLIT_PERCENT,
-  MIN_SPLIT_PERCENT,
-} from "@/components/servers/serverRunUtils";
 import { useServerRuns } from "@/hooks/useServerRuns";
 import { useServersData } from "@/hooks/useServersData";
 import { useServersPanes } from "@/hooks/useServersPanes";
 import type { Server } from "@/lib/serversApi";
-import { cn } from "@/lib/utils";
 
 export function ServersPage() {
   const data = useServersData();
@@ -37,6 +32,7 @@ export function ServersPage() {
     displayedOutput: runs.displayedRun?.output,
   });
   const [runTarget, setRunTarget] = useState<Server | null>(null);
+  const [commandsOpen, setCommandsOpen] = useState(false);
 
   useEffect(() => {
     if (!data.loading) {
@@ -45,7 +41,6 @@ export function ServersPage() {
   }, [data.loading, data.servers]);
 
   function startRun(server: Server) {
-    panes.setCollapsedPane((prev) => (prev === "terminal" ? null : prev));
     panes.handleOutputReset();
     void runs.handleRun(server);
   }
@@ -117,115 +112,50 @@ export function ServersPage() {
               <ServerDetailHeader
                 server={activeServer}
                 displayedRun={runs.displayedRun}
-                commandsDirty={data.commandsDirty}
-                savingCommands={data.savingCommands}
                 isRunning={runs.activeRun?.status === "running"}
                 isAnyRunning={runs.isAnyRunning}
                 stopping={runs.stoppingId === activeServer.id}
                 testing={data.testingId === activeServer.id}
                 duplicating={data.duplicating}
-                commandsCollapsed={panes.collapsedPane === "commands"}
-                onSaveCommands={() =>
-                  void data.saveInlineCommands({
-                    server: activeServer,
-                    nextCommands: data.commandsDraft,
-                  })
-                }
                 onStop={() => void runs.handleStop(activeServer)}
                 onRun={() => setRunTarget(activeServer)}
                 onTest={() => void data.handleTestSavedServer(activeServer)}
                 onCopySsh={() => data.handleCopySsh(activeServer)}
+                onOpenCommands={() => setCommandsOpen(true)}
                 onEdit={() => data.openEditDialog(activeServer)}
                 onDuplicate={() => void data.handleDuplicate(activeServer)}
                 onDelete={() => data.setDeleteTarget(activeServer)}
-                onToggleCommandsCollapse={() =>
-                  panes.setCollapsedPane((prev) =>
-                    prev === "commands" ? null : "commands"
-                  )
-                }
               />
 
-              <div
-                ref={panes.splitContainerRef}
-                style={{ "--split": `${panes.splitPercent}%` }}
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <div
-                  className={cn(
-                    "flex flex-col",
-                    panes.collapsedPane === "commands"
-                      ? "shrink-0 border-b border-border/70"
-                      : panes.collapsedPane === "terminal"
-                        ? "min-h-44 flex-1 lg:min-h-0"
-                        : "min-h-44 lg:h-[calc(var(--split)-3px)] lg:min-h-0 lg:shrink-0 lg:grow-0"
-                  )}
-                >
-                  {panes.collapsedPane !== "commands" && (
-                    <ServerCommandsEditor
-                      server={activeServer}
-                      value={data.commandsDraft}
-                      onChange={data.setCommandsDraft}
-                      saving={data.savingCommands}
-                      readOnly={runs.activeRun?.status === "running"}
-                      gutterRef={panes.commandGutterRef}
-                      lineNumbers={data.commandLineNumbers}
-                      onSave={data.saveInlineCommands}
-                    />
-                  )}
-                </div>
-
-                {panes.collapsedPane === null && (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      className="h-1.5 shrink-0 border-y border-border/70 bg-muted/40 lg:hidden"
-                    />
-                    <div
-                      role="separator"
-                      aria-orientation="horizontal"
-                      aria-label="Resize Commands and Terminal Output panels"
-                      aria-valuemin={MIN_SPLIT_PERCENT}
-                      aria-valuemax={MAX_SPLIT_PERCENT}
-                      aria-valuenow={Math.round(panes.splitPercent)}
-                      tabIndex={0}
-                      onPointerDown={panes.handleDividerPointerDown}
-                      onDoubleClick={() => panes.setSplitPercent(50)}
-                      onKeyDown={panes.handleDividerKeyDown}
-                      className={cn(
-                        "hidden h-1.5 shrink-0 cursor-row-resize border-y border-border/70 bg-muted/40 transition-colors hover:bg-muted/80 focus-visible:bg-primary/20 focus-visible:outline-none lg:block",
-                        panes.resizing && "bg-primary/20"
-                      )}
-                    />
-                  </>
-                )}
-
-                <ServerOutputPanel
-                  activeServerId={activeServer.id}
-                  displayedRun={runs.displayedRun}
-                  activeRun={runs.activeRun}
-                  activeHistory={runs.activeHistory}
-                  selectedHistoryRun={runs.selectedHistoryRun}
-                  loadingRunId={runs.loadingRunId}
-                  formattedOutput={runs.formattedOutput}
-                  terminalSegments={runs.terminalSegments}
-                  collapsed={panes.collapsedPane === "terminal"}
-                  outputRef={panes.outputRef}
-                  onOutputScroll={panes.handleOutputScroll}
-                  onSelectHistoryRun={(serverId, item) =>
-                    void runs.handleSelectHistoryRun(serverId, item)
-                  }
-                  onClear={(serverId) => void runs.handleClearOutput(serverId)}
-                  onToggleCollapse={() =>
-                    panes.setCollapsedPane((prev) =>
-                      prev === "terminal" ? null : "terminal"
-                    )
-                  }
-                />
-              </div>
+              <ServerOutputPanel
+                activeServerId={activeServer.id}
+                displayedRun={runs.displayedRun}
+                activeRun={runs.activeRun}
+                activeHistory={runs.activeHistory}
+                selectedHistoryRun={runs.selectedHistoryRun}
+                loadingRunId={runs.loadingRunId}
+                formattedOutput={runs.formattedOutput}
+                terminalSegments={runs.terminalSegments}
+                outputRef={panes.outputRef}
+                onOutputScroll={panes.handleOutputScroll}
+                onSelectHistoryRun={(serverId, item) =>
+                  void runs.handleSelectHistoryRun(serverId, item)
+                }
+                onClear={(serverId) => void runs.handleClearOutput(serverId)}
+              />
             </div>
           )}
         </div>
       )}
+
+      <ServerCommandsDialog
+        open={commandsOpen}
+        server={activeServer}
+        saving={data.savingCommands}
+        readOnly={runs.activeRun?.status === "running"}
+        onOpenChange={setCommandsOpen}
+        onSave={data.saveInlineCommands}
+      />
 
       <ServerFormDialog
         open={data.dialogOpen}
@@ -260,19 +190,7 @@ export function ServersPage() {
               onClick={() => {
                 const target = runTarget;
                 setRunTarget(null);
-                if (!target) return;
-                void (async () => {
-                  const ready =
-                    target.id === activeServer?.id &&
-                    data.commandsDraft !== target.commands
-                      ? await data.saveInlineCommands({
-                          server: target,
-                          nextCommands: data.commandsDraft,
-                          silent: true,
-                        })
-                      : target;
-                  if (ready) startRun(ready);
-                })();
+                if (target) startRun(target);
               }}
             >
               Run commands
