@@ -171,17 +171,14 @@ export function ServersPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Run commands on {runTarget?.name}?
+              Run on {runTarget?.name}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This connects to{" "}
+              Executes saved commands on{" "}
               <span className="font-mono text-foreground">
                 {runTarget?.username}@{runTarget?.host}
               </span>{" "}
-              and runs all saved commands with{" "}
-              <span className="font-mono text-foreground">set -e</span>{" "}
-              prepended, so the first failing command stops the run. It may
-              change or delete data on that server.
+              (stops on first error).
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -193,7 +190,7 @@ export function ServersPage() {
                 if (target) startRun(target);
               }}
             >
-              Run commands
+              Run
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
