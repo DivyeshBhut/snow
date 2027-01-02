@@ -187,6 +187,18 @@ export function App() {
   }, [translucentSidebar]);
 
   useEffect(() => {
+    const unsubscribe = window.desktopApi?.onQuickCaptureSaved?.((kind) => {
+      window.dispatchEvent(new Event("snow:data-imported"));
+      window.dispatchEvent(
+        new CustomEvent("snow:quick-capture-saved", { detail: kind })
+      );
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
         const key = event.key.toLowerCase();

@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -52,6 +53,7 @@ interface ApiServerHandle {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let quickCaptureWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let apiHandle: ApiServerHandle | null = null;
@@ -277,6 +279,7 @@ function createTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: "Open Snow", click: () => showMainWindow() },
+      { label: "Quick Capture (Ctrl+Shift+Space)", click: () => toggleQuickCapture() },
       { type: "separator" },
       {
         label: "Quit",
@@ -345,6 +348,71 @@ async function startLocalApi(): Promise<void> {
       net.fetch(typeof input === "string" ? input : input.toString(), init),
   });
   apiBaseUrl = `http://127.0.0.1:${apiHandle.port}`;
+}
+
+function getQuickCaptureUrl(): string {
+  const base = process.env.VITE_DEV_SERVER_URL
+    ? process.env.VITE_DEV_SERVER_URL
+    : !app.isPackaged
+      ? "http://localhost:5173"
+      : apiBaseUrl;
+  const separator = base.includes("?") ? "&" : "?";
+  return `${base}${separator}mode=quick-capture`;
+}
+
+function createQuickCaptureWindow(): BrowserWindow {
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+    return quickCaptureWindow;
+  }
+
+  quickCaptureWindow = new BrowserWindow({
+    width: 560,
+    height: 140,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    fullscreenable: false,
+    show: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  quickCaptureWindow.on("blur", () => {
+    if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+      quickCaptureWindow.hide();
+    }
+  });
+  quickCaptureWindow.on("closed", () => {
+    quickCaptureWindow = null;
+  });
+
+  void quickCaptureWindow.loadURL(getQuickCaptureUrl());
+  return quickCaptureWindow;
+}
+
+function toggleQuickCapture(): void {
+  const win = createQuickCaptureWindow();
+  if (win.isVisible()) {
+    win.hide();
+    return;
+  }
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  const { x, y, width, height } = display.workArea;
+  const popupWidth = 560;
+  const targetX = Math.round(x + (width - popupWidth) / 2);
+  const targetY = Math.round(y + Math.min(height * 0.2, 180));
+  win.setPosition(targetX, targetY);
+  win.show();
+  win.focus();
 }
 
 function loadAppContent(): void {
@@ -490,6 +558,19 @@ ipcMain.handle("settings:set-desktop-prefs", (_event, rawPrefs: unknown) => {
   return desktopPrefs;
 });
 
+ipcMain.handle("quick-capture:hide", () => {
+  if (quickCaptureWindow && !quickCaptureWindow.isDestroyed()) {
+    quickCaptureWindow.hide();
+  }
+});
+
+ipcMain.handle("quick-capture:saved", (_event, kind: unknown) => {
+  const safeKind = kind === "link" ? "link" : "task";
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("quick-capture:saved", safeKind);
+  }
+});
+
 ipcMain.handle("window:quit", () => {
   isQuitting = true;
   saveWindowStateNow();
@@ -515,6 +596,14 @@ if (!gotLock) {
     await startLocalApi();
     loadAppContent();
 
+    try {
+      globalShortcut.register("CommandOrControl+Shift+Space", () => {
+        toggleQuickCapture();
+      });
+    } catch {
+      // Ignore shortcut conflict
+    }
+
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
@@ -533,6 +622,7 @@ if (!gotLock) {
 
   app.on("before-quit", (event) => {
     isQuitting = true;
+    globalShortcut.unregisterAll();
     if (apiHandle) {
       const handle = apiHandle;
       apiHandle = null;

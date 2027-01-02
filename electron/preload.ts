@@ -27,6 +27,9 @@ export interface DesktopApi {
   ) => Promise<{ ok: boolean; supported: boolean }>;
   getDesktopPrefs: () => Promise<DesktopPrefs>;
   setDesktopPrefs: (prefs: Partial<DesktopPrefs>) => Promise<DesktopPrefs>;
+  hideQuickCapture: () => Promise<void>;
+  quickCaptureSaved: (kind: "task" | "link") => Promise<void>;
+  onQuickCaptureSaved: (callback: (kind: "task" | "link") => void) => () => void;
   quitApp: () => Promise<void>;
 }
 
@@ -57,6 +60,14 @@ const api: DesktopApi = {
   getDesktopPrefs: () => ipcRenderer.invoke("settings:get-desktop-prefs"),
   setDesktopPrefs: (prefs) =>
     ipcRenderer.invoke("settings:set-desktop-prefs", prefs),
+  hideQuickCapture: () => ipcRenderer.invoke("quick-capture:hide"),
+  quickCaptureSaved: (kind) => ipcRenderer.invoke("quick-capture:saved", kind),
+  onQuickCaptureSaved: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, kind: "task" | "link") =>
+      callback(kind);
+    ipcRenderer.on("quick-capture:saved", listener);
+    return () => ipcRenderer.removeListener("quick-capture:saved", listener);
+  },
   quitApp: () => ipcRenderer.invoke("window:quit"),
 };
 

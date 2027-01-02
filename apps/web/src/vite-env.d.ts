@@ -34,6 +34,9 @@ export interface DesktopApi {
   ) => Promise<{ ok: boolean; supported: boolean }>;
   getDesktopPrefs: () => Promise<DesktopPrefs>;
   setDesktopPrefs: (prefs: Partial<DesktopPrefs>) => Promise<DesktopPrefs>;
+  hideQuickCapture: () => Promise<void>;
+  quickCaptureSaved: (kind: "task" | "link") => Promise<void>;
+  onQuickCaptureSaved: (callback: (kind: "task" | "link") => void) => () => void;
   quitApp: () => Promise<void>;
 }
 
