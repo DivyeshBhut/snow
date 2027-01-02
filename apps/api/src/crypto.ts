@@ -3,14 +3,29 @@ import fs from "node:fs";
 import path from "node:path";
 
 const PREFIX = "enc:v1:";
+const HEX_KEY_RE = /^[0-9a-f]{64}$/i;
 
 function getKeyFilePath(): string {
   const custom = process.env.ENCRYPTION_KEY_FILE?.trim();
-  return custom ? path.resolve(custom) : path.resolve(process.cwd(), ".encryption-key");
+  return custom
+    ? path.resolve(custom)
+    : path.resolve(process.cwd(), ".encryption-key");
 }
 
 let cachedKey: Buffer | null = null;
 let cachedEnvKey: { secret: string; key: Buffer } | null = null;
+
+/**
+ * Injects an in-memory 32-byte encryption key (e.g. unwrapped by Electron safeStorage)
+ * so the API never reads or writes a plaintext key file in desktop mode.
+ */
+export function setEncryptionKeyHex(hex: string): void {
+  const trimmed = hex.trim();
+  if (!HEX_KEY_RE.test(trimmed)) {
+    throw new Error("Expected 64-character hex encryption key");
+  }
+  cachedKey = Buffer.from(trimmed, "hex");
+}
 
 function getEncryptionKey(): Buffer {
   const envSecret = process.env.ENCRYPTION_KEY?.trim();
@@ -26,7 +41,7 @@ function getEncryptionKey(): Buffer {
   const keyFile = getKeyFilePath();
   try {
     const raw = fs.readFileSync(keyFile, "utf8").trim();
-    if (/^[0-9a-f]{64}$/i.test(raw)) {
+    if (HEX_KEY_RE.test(raw)) {
       cachedKey = Buffer.from(raw, "hex");
       return cachedKey;
     }
@@ -78,38 +93,4 @@ export function decryptSecret(stored: string): string {
     decipher.final(),
   ]);
   return decrypted.toString("utf8");
-}
-
-export type PasswordChange =
-  | { kind: "preserve" }
-  | { kind: "clear" }
-  | { kind: "replace"; password: string };
-
-export function toPasswordChange(input: {
-  password?: string;
-  clearPassword?: boolean;
-}): PasswordChange {
-  if (input.clearPassword) return { kind: "clear" };
-  if (typeof input.password === "string" && input.password.length > 0) {
-    return { kind: "replace", password: input.password };
-  }
-  return { kind: "preserve" };
-}
-
-export function resolveNextPassword(
-  change: PasswordChange | { password?: string; clearPassword?: boolean }
-): string | null {
-  const normalized = "kind" in change ? change : toPasswordChange(change);
-  switch (normalized.kind) {
-    case "clear":
-      return "";
-    case "replace":
-      return encryptSecret(normalized.password);
-    case "preserve":
-      return null;
-    default: {
-      const _exhaustive: never = normalized;
-      return _exhaustive;
-    }
-  }
 }

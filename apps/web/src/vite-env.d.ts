@@ -12,8 +12,18 @@ export interface DesktopPrefs {
   openAtLogin: boolean;
 }
 
+export interface DesktopAppInfo {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+}
+
 export interface DesktopApi {
   apiBaseUrl: string;
+  apiAuthToken: string;
+  appInfo: DesktopAppInfo;
   minimizeWindow: () => Promise<void>;
   toggleMaximizeWindow: () => Promise<boolean>;
   closeWindow: () => Promise<void>;

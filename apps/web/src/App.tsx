@@ -23,11 +23,6 @@ const JsonDiffPage = lazy(() =>
 const LinksPage = lazy(() =>
   import("@/components/LinksPage").then((m) => ({ default: m.LinksPage }))
 );
-const ServersPage = lazy(() =>
-  import("@/components/ServersPage").then((m) => ({
-    default: m.ServersPage,
-  }))
-);
 const SettingsPage = lazy(() =>
   import("@/components/SettingsPage").then((m) => ({
     default: m.SettingsPage,
@@ -45,7 +40,6 @@ export type UiSize = "compact" | "default" | "large";
 
 const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
-  servers: "Servers",
   "json-diff": "JSON Diff",
   todo: "Task",
   settings: "Settings",
@@ -222,7 +216,6 @@ export function App() {
           <header
             className={cn(
               "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",
-              activeMenu === "servers" && "md:hidden",
               activeMenu === "todo" && "hidden"
             )}
           >
@@ -274,7 +267,6 @@ export function App() {
               "min-h-0 flex-1",
               activeMenu === "json-diff" ||
                 activeMenu === "links" ||
-                activeMenu === "servers" ||
                 activeMenu === "todo"
                 ? "overflow-y-auto p-0 lg:overflow-hidden"
                 : "overflow-y-auto p-6"
@@ -291,8 +283,6 @@ export function App() {
                 <TaskPage onOpenMobileNav={() => setMobileNavOpen(true)} />
               ) : activeMenu === "links" ? (
                 <LinksPage headerActionsContainer={headerActionsEl} />
-              ) : activeMenu === "servers" ? (
-                <ServersPage />
               ) : activeMenu === "json-diff" ? (
                 <JsonDiffPage headerActionsContainer={headerActionsEl} />
               ) : (

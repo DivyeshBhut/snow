@@ -27,10 +27,10 @@ async function withFullBackupApp(
   }
 }
 
-test("backup export/import round-trips all tables (links, servers, todos, templates, settings, fixture profiles & files)", async () => {
+test("backup export/import round-trips links, tasks with subtasks, and fixture profiles", async () => {
   await withFullBackupApp(async (baseUrl) => {
     const payload = {
-      version: 3,
+      version: 4,
       linkCategories: ["Infra", "Docs"],
       links: [
         {
@@ -38,26 +38,6 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
           url: "https://grafana.example.com",
           category: "Infra",
           pinned: true,
-        },
-      ],
-      servers: [
-        {
-          name: "Staging",
-          host: "10.0.0.5",
-          port: 2222,
-          username: "deploy",
-          identityFile: "~/.ssh/id_ed25519",
-          commands: "uptime\ndf -h",
-        },
-      ],
-      todoTemplates: [
-        {
-          title: "Daily Log Check",
-          description: "Check error rates",
-          priority: "high",
-          estimateMin: 15,
-          days: [1, 2, 3, 4, 5],
-          enabled: true,
         },
       ],
       todos: [
@@ -68,10 +48,9 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
           priority: "high",
           tags: ["Ops"],
           dueLabel: "2026-12-27",
+          completedDate: "2026-12-27",
           pinned: true,
           estimateMin: 15,
-          templateTitle: "Daily Log Check",
-          templateDate: "2026-12-27",
         },
         {
           title: "One-off cleanup",
@@ -87,19 +66,8 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
             { title: "Step 1", done: true, completedDate: "2026-12-20" },
             { title: "Step 2", done: false, completedDate: null },
           ],
-          templateTitle: null,
-          templateDate: null,
         },
       ],
-      todoSettings: {
-        autoRollover: true,
-        defaultView: "calendar",
-        weekStart: "sunday",
-        hideWeekends: true,
-        dailyCapacityMin: 360,
-        defaultPriority: "high",
-        defaultEstimateMin: 30,
-      },
       fixtureProfiles: [
         {
           name: "Checkout API",
@@ -117,7 +85,6 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
       ],
     };
 
-    // Replace import
     const replaceRes = await fetch(`${baseUrl}/api/backup/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -126,29 +93,19 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
     assert.equal(replaceRes.status, 200);
     const summary = await replaceRes.json();
     assert.equal(summary.importedLinks, 1);
-    assert.equal(summary.importedServers, 1);
-    assert.equal(summary.importedTemplates, 1);
     assert.equal(summary.importedTodos, 2);
+    assert.equal(summary.importedSubtasks, 2);
     assert.equal(summary.importedFixtureProfiles, 1);
     assert.equal(summary.importedFixtureFiles, 1);
+    assert.equal(summary.skippedLegacyServers, 0);
 
-    // Export and verify every single field survived
     const exported = await fetch(`${baseUrl}/api/backup`).then((r) => r.json());
-    assert.equal(exported.version, 3);
+    assert.equal(exported.version, 4);
+    assert.equal("servers" in exported, false);
     assert.deepEqual(exported.linkCategories, ["Infra", "Docs"]);
     assert.equal(exported.links[0].title, "Grafana");
-    assert.equal(exported.servers[0].port, 2222);
-    assert.equal(exported.todoTemplates[0].title, "Daily Log Check");
-    assert.deepEqual(exported.todoTemplates[0].days, [1, 2, 3, 4, 5]);
-    assert.equal(exported.todoSettings.defaultView, "calendar");
-    assert.equal(exported.todoSettings.dailyCapacityMin, 360);
     assert.equal(exported.fixtureProfiles[0].name, "Checkout API");
     assert.equal(exported.fixtureProfiles[0].files[0].fileName, "TC-01.json");
-    assert.equal(
-      exported.todos.find((t: { title: string }) => t.title === "Daily Log Check")
-        .templateTitle,
-      "Daily Log Check"
-    );
     const cleanupTodo = exported.todos.find(
       (t: { title: string }) => t.title === "One-off cleanup"
     );
@@ -156,22 +113,20 @@ test("backup export/import round-trips all tables (links, servers, todos, templa
     assert.equal(cleanupTodo.subtasks[0].completedDate, "2026-12-20");
     assert.equal(cleanupTodo.subtasks[1].done, false);
 
-    // Merge import same payload -> deduplicates cleanly (0 duplicates inserted)
+    // Merge import same payload -> deduplicates cleanly
     const mergeRes = await fetch(`${baseUrl}/api/backup/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode: "merge", backup: payload }),
     }).then((r) => r.json());
     assert.equal(mergeRes.importedLinks, 0);
-    assert.equal(mergeRes.importedServers, 0);
-    assert.equal(mergeRes.importedTemplates, 0);
     assert.equal(mergeRes.importedTodos, 0);
     assert.equal(mergeRes.importedFixtureProfiles, 0);
     assert.equal(mergeRes.importedFixtureFiles, 0);
   });
 });
 
-test("backup import stays backwards-compatible with legacy v1 backups", async () => {
+test("backup import stays compatible with legacy v1 backups containing servers", async () => {
   await withFullBackupApp(async (baseUrl) => {
     const res = await fetch(`${baseUrl}/api/backup/import`, {
       method: "POST",
@@ -181,7 +136,7 @@ test("backup import stays backwards-compatible with legacy v1 backups", async ()
         backup: {
           version: 1,
           links: [{ title: "Legacy", url: "https://legacy.example.com" }],
-          servers: [],
+          servers: [{ name: "Old", host: "10.0.0.1" }],
         },
       }),
     });
@@ -189,7 +144,7 @@ test("backup import stays backwards-compatible with legacy v1 backups", async ()
     const body = await res.json();
     assert.equal(body.importedLinks, 1);
     assert.equal(body.importedTodos, 0);
-    assert.equal(body.importedTemplates, 0);
     assert.equal(body.importedFixtureProfiles, 0);
+    assert.equal(body.skippedLegacyServers, 1);
   });
 });

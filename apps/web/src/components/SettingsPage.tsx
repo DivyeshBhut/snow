@@ -5,7 +5,15 @@ import {
   type ChangeEvent,
   type ReactNode,
 } from "react";
-import { Download, Loader2, LogOut, RotateCcw, Upload } from "lucide-react";
+import {
+  Copy,
+  Download,
+  Loader2,
+  LogOut,
+  RotateCcw,
+  Snowflake,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import type { MotionLevel, Theme, UiSize } from "@/App";
@@ -31,7 +39,7 @@ import {
   importBackup,
   type BackupData,
 } from "@/lib/backupApi";
-import { apiUrl } from "@/lib/http";
+import { apiFetch, requestJson } from "@/lib/http";
 import { clearLayoutStorage } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +48,19 @@ const healthSchema = z.object({
   database: z.string().optional(),
 });
 
+const systemInfoSchema = z.object({
+  dbPath: z.string(),
+  dbSizeBytes: z.number(),
+  schemaVersion: z.number(),
+  counts: z.object({
+    links: z.number(),
+    tasks: z.number(),
+    openTasks: z.number(),
+    fixtureProfiles: z.number(),
+  }),
+});
+
+type SystemInfo = z.infer<typeof systemInfoSchema>;
 type DatabaseStatus = "checking" | "connected" | "unavailable";
 
 interface SettingsPageProps {
@@ -70,6 +91,26 @@ const UI_SIZE_OPTIONS: { id: UiSize; label: string }[] = [
   { id: "default", label: "Default" },
   { id: "large", label: "Large" },
 ];
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatBackupDate(iso?: string): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 function SettingsGroup({
   caption,
@@ -102,8 +143,8 @@ function SettingsRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-      <div className="min-w-0">
+    <div className="flex items-center justify-between gap-6 px-4 py-3.5">
+      <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-foreground">{title}</div>
         {description && (
           <div className="mt-0.5 text-xs text-muted-foreground">
@@ -259,12 +300,14 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const desktopApi =
     typeof window !== "undefined" ? window.desktopApi : undefined;
+  const appInfo = desktopApi?.appInfo;
   const [desktopPrefs, setDesktopPrefs] = useState({
     closeToTray: true,
     openAtLogin: false,
   });
   const [databaseStatus, setDatabaseStatus] =
     useState<DatabaseStatus>("checking");
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [pendingBackup, setPendingBackup] = useState<BackupData | null>(null);
@@ -280,6 +323,42 @@ export function SettingsPage({
       active = false;
     };
   }, [desktopApi]);
+
+  function loadSystemStatus() {
+    let cancelled = false;
+    apiFetch("/api/health")
+      .then(async (res) => healthSchema.parse(await res.json()))
+      .then((health) => {
+        if (!cancelled) {
+          setDatabaseStatus(
+            health.database === "connected" ? "connected" : "unavailable"
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDatabaseStatus("unavailable");
+      });
+
+    requestJson({
+      url: "/api/system",
+      schema: systemInfoSchema,
+      fallbackError: "Failed to load system info",
+    })
+      .then((info) => {
+        if (!cancelled) setSystemInfo(info);
+      })
+      .catch(() => {
+        // Non-fatal: basic health status still renders
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  useEffect(() => {
+    return loadSystemStatus();
+  }, []);
 
   async function updateDesktopPrefs(
     patch: Partial<{ closeToTray: boolean; openAtLogin: boolean }>
@@ -309,7 +388,7 @@ export function SettingsPage({
       anchor.click();
       URL.revokeObjectURL(url);
       toast.success(
-        `Exported ${data.links.length} links, ${data.servers.length} servers, ${data.todos?.length ?? 0} tasks, and ${data.fixtureProfiles?.length ?? 0} fixture profiles`
+        `Exported ${data.links.length} links, ${data.todos?.length ?? 0} tasks, and ${data.fixtureProfiles?.length ?? 0} testcase profiles`
       );
     } catch (err) {
       toast.error(
@@ -325,12 +404,22 @@ export function SettingsPage({
     event.target.value = "";
     if (!file) return;
 
+    let rawJson: unknown;
     try {
-      const parsed = backupDataSchema.parse(JSON.parse(await file.text()));
-      setPendingBackup(parsed);
+      rawJson = JSON.parse(await file.text());
     } catch {
-      toast.error("Invalid backup JSON file");
+      toast.error("Selected file is not valid JSON");
+      return;
     }
+
+    const parsed = backupDataSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const field = issue?.path?.length ? ` (${issue.path.join(".")})` : "";
+      toast.error(`${issue?.message ?? "Invalid backup format"}${field}`);
+      return;
+    }
+    setPendingBackup(parsed.data);
   }
 
   async function confirmImport(mode: "merge" | "replace") {
@@ -339,8 +428,14 @@ export function SettingsPage({
       setImporting(true);
       const res = await importBackup(pendingBackup, mode);
       setPendingBackup(null);
+      window.dispatchEvent(new CustomEvent("snow:data-imported"));
+      loadSystemStatus();
+      const legacyNote =
+        res.skippedLegacyServers > 0
+          ? ` (${res.skippedLegacyServers} legacy server entries skipped)`
+          : "";
       toast.success(
-        `Imported ${res.importedLinks} links, ${res.importedServers} servers, ${res.importedTodos} tasks, ${res.importedTemplates} daily tasks, and ${res.importedFixtureProfiles} fixture profiles`
+        `Restored ${res.importedLinks} links, ${res.importedTodos} tasks, and ${res.importedFixtureProfiles} profiles${legacyNote}`
       );
     } catch (err) {
       toast.error(
@@ -351,30 +446,31 @@ export function SettingsPage({
     }
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(apiUrl("/api/health"))
-      .then(async (res) => healthSchema.parse(await res.json()))
-      .then((health) => {
-        if (!cancelled) {
-          setDatabaseStatus(
-            health.database === "connected" ? "connected" : "unavailable"
-          );
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setDatabaseStatus("unavailable");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  function handleCopyDiagnostics() {
+    const lines = [
+      `Snow v${appInfo?.version ?? "0.1.0"}`,
+      `Database: ${databaseStatus}`,
+      systemInfo ? `Schema: v${systemInfo.schemaVersion}` : null,
+      systemInfo ? `DB Path: ${systemInfo.dbPath}` : null,
+      systemInfo ? `DB Size: ${formatBytes(systemInfo.dbSizeBytes)}` : null,
+      systemInfo
+        ? `Counts: ${systemInfo.counts.links} links, ${systemInfo.counts.tasks} tasks (${systemInfo.counts.openTasks} open), ${systemInfo.counts.fixtureProfiles} profiles`
+        : null,
+      appInfo?.electron ? `Electron: ${appInfo.electron}` : null,
+      appInfo?.chrome ? `Chrome: ${appInfo.chrome}` : null,
+      appInfo?.node ? `Node: ${appInfo.node}` : null,
+      appInfo?.platform ? `Platform: ${appInfo.platform}` : null,
+    ].filter((line): line is string => line !== null);
+    void navigator.clipboard?.writeText(lines.join("\n"));
+    toast.success("Copied diagnostics");
+  }
 
   const endpointOrigin =
     desktopApi?.apiBaseUrl ||
     (typeof window !== "undefined"
       ? window.location.origin
       : "http://127.0.0.1");
+  const pendingExportDate = formatBackupDate(pendingBackup?.exportedAt);
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -511,10 +607,21 @@ export function SettingsPage({
       {section === "compare" && <FixtureProfilesSettings />}
 
       {section === "backup" && (
-        <SettingsGroup caption="JSON Backup">
+        <SettingsGroup caption="JSON Backup & Restore">
+          {systemInfo && (
+            <SettingsRow
+              title="Current workspace"
+              description={`${systemInfo.counts.links} links · ${systemInfo.counts.tasks} tasks (${systemInfo.counts.openTasks} open) · ${systemInfo.counts.fixtureProfiles} testcase profiles`}
+            >
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                {formatBytes(systemInfo.dbSizeBytes)}
+              </span>
+            </SettingsRow>
+          )}
+
           <SettingsRow
             title="Export workspace"
-            description="Download Links, folder order, Servers, Tasks, and Testcase Compare profiles & files (passwords and API headers excluded)."
+            description="Download Links, folders, Tasks (with steps & dates), and Testcase Compare profiles. API headers are excluded for security."
           >
             <Button
               type="button"
@@ -534,8 +641,8 @@ export function SettingsPage({
           </SettingsRow>
 
           <SettingsRow
-            title="Import backup"
-            description="Merge new entries or replace your current workspace from JSON."
+            title="Restore from backup"
+            description="Merge new entries or replace everything inside a single safe database transaction."
           >
             <Button
               type="button"
@@ -556,7 +663,7 @@ export function SettingsPage({
         <SettingsGroup caption="Global">
           <SettingsRow
             title="Command palette"
-            description="Quickly jump to pages, links, folders, servers, or switch theme."
+            description="Quickly jump to pages, links, folders, or switch theme."
           >
             <div className="flex items-center gap-1">
               <Kbd>Ctrl</Kbd>
@@ -577,26 +684,90 @@ export function SettingsPage({
       )}
 
       {section === "system" && (
-        <SettingsGroup caption="Diagnostics">
-          <SettingsRow title="Database status">
-            <DatabaseStatusBadge status={databaseStatus} />
-          </SettingsRow>
-          <SettingsRow title="Application">
-            <span className="text-xs font-medium text-foreground">
-              Snow · v0.1.0
-            </span>
-          </SettingsRow>
-          <SettingsRow title="Endpoint">
-            <span className="font-mono text-xs text-foreground">
-              {endpointOrigin}
-            </span>
-          </SettingsRow>
-          <SettingsRow title="Storage">
-            <span className="font-mono text-xs text-foreground">
-              SQLite · snow.db
-            </span>
-          </SettingsRow>
-        </SettingsGroup>
+        <>
+          <SettingsGroup caption="About">
+            <SettingsRow
+              title={
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-[#16181c] text-[#9eb7e5]">
+                    <Snowflake className="size-4.5 stroke-[2.2]" />
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-foreground">
+                      Snow
+                    </div>
+                    <div className="text-xs font-normal text-muted-foreground">
+                      Local-first workspace for links, JSON diffs, and daily tasks.
+                    </div>
+                  </div>
+                </div>
+              }
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={handleCopyDiagnostics}
+              >
+                <Copy className="size-3.5" />
+                Copy info
+              </Button>
+            </SettingsRow>
+            <SettingsRow title="Version">
+              <span className="font-mono text-xs font-medium text-foreground tabular-nums">
+                v{appInfo?.version ?? "0.1.0"}
+              </span>
+            </SettingsRow>
+            <SettingsRow
+              title="Security"
+              description="Session-authenticated loopback API, sandboxed renderer, OS-backed key storage."
+            >
+              <Badge variant="outline" className="text-xs font-medium">
+                Local-only
+              </Badge>
+            </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup caption="Diagnostics">
+            <SettingsRow title="Database status">
+              <DatabaseStatusBadge status={databaseStatus} />
+            </SettingsRow>
+            {systemInfo && (
+              <>
+                <SettingsRow
+                  title="Database file"
+                  description={
+                    <span className="break-all font-mono text-[11px]">
+                      {systemInfo.dbPath}
+                    </span>
+                  }
+                >
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {formatBytes(systemInfo.dbSizeBytes)}
+                  </span>
+                </SettingsRow>
+                <SettingsRow title="Schema version">
+                  <span className="font-mono text-xs text-foreground tabular-nums">
+                    v{systemInfo.schemaVersion}
+                  </span>
+                </SettingsRow>
+              </>
+            )}
+            <SettingsRow title="Local API endpoint">
+              <span className="font-mono text-xs text-foreground">
+                {endpointOrigin}
+              </span>
+            </SettingsRow>
+            {appInfo?.electron && (
+              <SettingsRow title="Runtime">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  Electron {appInfo.electron} · Node {appInfo.node}
+                </span>
+              </SettingsRow>
+            )}
+          </SettingsGroup>
+        </>
       )}
 
       <input
@@ -613,26 +784,35 @@ export function SettingsPage({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Import backup</AlertDialogTitle>
-            <AlertDialogDescription>
-              Found{" "}
-              <span className="font-semibold text-foreground">
-                {pendingBackup?.links.length ?? 0} links
-              </span>
-              ,{" "}
-              <span className="font-semibold text-foreground">
-                {pendingBackup?.servers.length ?? 0} servers
-              </span>
-              ,{" "}
-              <span className="font-semibold text-foreground">
-                {pendingBackup?.todos?.length ?? 0} tasks
-              </span>
-              , and{" "}
-              <span className="font-semibold text-foreground">
-                {pendingBackup?.fixtureProfiles?.length ?? 0} fixture profiles
-              </span>
-              . Choose whether to merge new items into your workspace or replace
-              everything.
+            <AlertDialogTitle>Restore backup</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Found{" "}
+                  <span className="font-semibold text-foreground">
+                    {pendingBackup?.links.length ?? 0} links
+                  </span>
+                  ,{" "}
+                  <span className="font-semibold text-foreground">
+                    {pendingBackup?.todos?.length ?? 0} tasks
+                  </span>
+                  , and{" "}
+                  <span className="font-semibold text-foreground">
+                    {pendingBackup?.fixtureProfiles?.length ?? 0} testcase profiles
+                  </span>
+                  {pendingExportDate ? ` exported ${pendingExportDate}.` : "."}
+                </p>
+                {(pendingBackup?.servers?.length ?? 0) > 0 && (
+                  <p className="text-xs">
+                    Note: {pendingBackup?.servers?.length} legacy server entries
+                    will be skipped because SSH servers were removed from Snow.
+                  </p>
+                )}
+                <p className="text-xs">
+                  Merge keeps your existing items and skips duplicates. Replace
+                  clears current data first inside one transaction.
+                </p>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-wrap gap-2">
@@ -643,14 +823,14 @@ export function SettingsPage({
               disabled={importing}
               onClick={() => void confirmImport("replace")}
             >
-              {importing ? "Importing..." : "Replace all"}
+              {importing ? "Restoring..." : "Replace all"}
             </Button>
             <Button
               type="button"
               disabled={importing}
               onClick={() => void confirmImport("merge")}
             >
-              {importing ? "Importing..." : "Merge new"}
+              {importing ? "Restoring..." : "Merge new"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

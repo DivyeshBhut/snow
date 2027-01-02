@@ -5,8 +5,6 @@ import type {
   FixtureFileId,
   FixtureProfileId,
   LinkId,
-  ServerId,
-  ServerRunId,
   TodoId,
   TodoTemplateId,
 } from "./ids.js";
@@ -19,29 +17,6 @@ export interface LinkRow {
   pinned: number | boolean;
   position?: number;
   created_at: string;
-}
-
-export interface ServerRow {
-  id: ServerId;
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  identity_file: string;
-  password: string;
-  position: number;
-  commands: string;
-  created_at: string;
-}
-
-export interface ServerRunRow {
-  id: ServerRunId;
-  server_id: ServerId;
-  status: string;
-  exit_code: number | null;
-  output: string;
-  started_at: string;
-  finished_at: string | null;
 }
 
 export interface FixtureProfileRow {
@@ -103,16 +78,6 @@ export interface TodoTemplateRow {
   reminder_time?: string | null;
   reminder_enabled?: number | boolean;
   completed_date?: string | null;
-  created_at: string;
-}
-
-export interface TodoSubtaskRow {
-  id: number;
-  todo_id: TodoId;
-  title: string;
-  done: number | boolean;
-  completed_date?: string | null;
-  sort_order: number;
   created_at: string;
 }
 
@@ -363,12 +328,6 @@ export function initDb(dbPath = getDbPath()): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   runMigrations(db);
-  db.exec(`
-    UPDATE server_runs
-    SET status = 'stopped',
-        finished_at = COALESCE(finished_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    WHERE status = 'running';
-  `);
 
   activeDb = db;
   return db;

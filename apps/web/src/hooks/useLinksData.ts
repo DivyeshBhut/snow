@@ -30,7 +30,6 @@ export function useLinksData() {
   const [activeFolder, setActiveFolder] = useState<string>(
     () => readStoredString("utility.links.activeFolder") ?? ALL_FOLDERS
   );
-  const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<LinkId | null>(null);
 
   async function fetchLinks() {
@@ -51,6 +50,9 @@ export function useLinksData() {
 
   useEffect(() => {
     void fetchLinks();
+    const onImported = () => void fetchLinks();
+    window.addEventListener("snow:data-imported", onImported);
+    return () => window.removeEventListener("snow:data-imported", onImported);
   }, []);
 
   const groups = useMemo(
@@ -113,17 +115,8 @@ export function useLinksData() {
           : links.filter(
               (link) => (link.category.trim() || "General") === activeFolder
             );
-    const q = query.trim().toLowerCase();
-    const filtered = !q
-      ? scoped
-      : scoped.filter(
-          (link) =>
-            link.title.toLowerCase().includes(q) ||
-            link.url.toLowerCase().includes(q) ||
-            link.category.toLowerCase().includes(q)
-        );
-    return [...filtered].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  }, [links, activeFolder, query]);
+    return [...scoped].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }, [links, activeFolder]);
 
   const currentFolderForCreate =
     activeFolder === ALL_FOLDERS || activeFolder === PINNED_FOLDER
@@ -234,8 +227,6 @@ export function useLinksData() {
     loading,
     activeFolder,
     setActiveFolder,
-    query,
-    setQuery,
     copiedId,
     groups,
     categories,

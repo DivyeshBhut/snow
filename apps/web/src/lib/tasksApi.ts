@@ -45,6 +45,37 @@ export type Task = z.infer<typeof taskSchema>;
 
 const taskListSchema = z.array(taskSchema);
 
+export const logMonthSummarySchema = z.object({
+  totalCount: z.number().int().nonnegative(),
+  months: z.array(
+    z.object({
+      monthKey: z.string(),
+      count: z.number().int().nonnegative(),
+    })
+  ),
+});
+
+export type LogMonthSummary = z.infer<typeof logMonthSummarySchema>;
+
+export const logStepSchema = z.object({
+  stepId: z.number().int().positive(),
+  stepTitle: z.string(),
+  completedDate: z.string(),
+  parentTaskId: taskIdSchema,
+  parentTitle: z.string(),
+  parentIsLater: z.boolean(),
+});
+
+export type LogStepEntry = z.infer<typeof logStepSchema>;
+
+export const logMonthDataSchema = z.object({
+  monthKey: z.string(),
+  tasks: taskListSchema,
+  steps: z.array(logStepSchema),
+});
+
+export type LogMonthData = z.infer<typeof logMonthDataSchema>;
+
 export interface CreateTaskInput {
   title: string;
   description?: string;
@@ -84,6 +115,30 @@ export function listTasks(): Promise<Task[]> {
     url: "/api/todos",
     schema: taskListSchema,
     fallbackError: "Failed to load tasks",
+  });
+}
+
+export function listOpenTasks(): Promise<Task[]> {
+  return requestJson({
+    url: "/api/todos?scope=open",
+    schema: taskListSchema,
+    fallbackError: "Failed to load tasks",
+  });
+}
+
+export function getLogSummary(): Promise<LogMonthSummary> {
+  return requestJson({
+    url: "/api/todos/log/summary",
+    schema: logMonthSummarySchema,
+    fallbackError: "Failed to load logbook summary",
+  });
+}
+
+export function getLogMonth(monthKey: string): Promise<LogMonthData> {
+  return requestJson({
+    url: `/api/todos/log?month=${encodeURIComponent(monthKey)}`,
+    schema: logMonthDataSchema,
+    fallbackError: "Failed to load logbook month",
   });
 }
 

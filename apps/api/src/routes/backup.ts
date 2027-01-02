@@ -7,10 +7,7 @@ import {
   type FixtureFileRow,
   type FixtureProfileRow,
   type LinkRow,
-  type ServerRow,
   type TodoRow,
-  type TodoSettingsRow,
-  type TodoTemplateRow,
 } from "../db.js";
 import { logError } from "../logger.js";
 
@@ -21,25 +18,6 @@ const backupLinkSchema = z.object({
   url: z.string().trim().url().max(2000),
   category: z.string().trim().max(40).optional().default("General"),
   pinned: z.boolean().optional().default(false),
-});
-
-const backupServerSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  host: z
-    .string()
-    .trim()
-    .min(1)
-    .max(255)
-    .regex(/^[A-Za-z0-9._:[\]-]+$/, "Invalid host"),
-  port: z.number().int().min(1).max(65535).optional().default(22),
-  username: z
-    .string()
-    .trim()
-    .min(1)
-    .max(64)
-    .regex(/^[A-Za-z0-9._-]+$/, "Invalid username"),
-  identityFile: z.string().trim().max(500).optional().default(""),
-  commands: z.string().trim().min(1).max(100_000),
 });
 
 const backupTodoSubtaskSchema = z.object({
@@ -61,50 +39,17 @@ const backupTodoSchema = z.object({
   dueLabel: z.string().trim().max(40).optional().default(""),
   pinned: z.boolean().optional().default(false),
   estimateMin: z.number().int().positive().max(1440).nullable().optional(),
-  reminderTime: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
-    .nullable()
-    .optional(),
-  reminderEnabled: z.boolean().optional(),
   completedDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
   subtasks: z.array(backupTodoSubtaskSchema).max(200).optional(),
-  templateTitle: z.string().trim().min(1).max(200).nullable().optional(),
-  templateDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable()
-    .optional(),
-});
-
-const backupTodoTemplateSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  description: z.string().max(2000).optional().default(""),
-  priority: z.enum(["high", "medium", "low"]).optional().default("medium"),
-  estimateMin: z.number().int().positive().max(1440).nullable().optional(),
-  days: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
-  enabled: z.boolean().optional().default(true),
-  reminderTime: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid reminder time")
-    .nullable()
-    .optional(),
+  // Legacy optional fields accepted on import for backward compatibility
+  reminderTime: z.string().nullable().optional(),
   reminderEnabled: z.boolean().optional(),
-});
-
-const backupTodoSettingsSchema = z.object({
-  autoRollover: z.boolean().optional(),
-  defaultView: z.enum(["board", "calendar"]).optional(),
-  weekStart: z.enum(["monday", "sunday"]).optional(),
-  hideWeekends: z.boolean().optional(),
-  dailyCapacityMin: z.number().int().positive().max(1440).nullable().optional(),
-  defaultPriority: z.enum(["high", "medium", "low"]).optional(),
-  defaultEstimateMin: z.number().int().positive().max(1440).nullable().optional(),
-  notificationsEnabled: z.boolean().optional(),
+  templateTitle: z.string().nullable().optional(),
+  templateDate: z.string().nullable().optional(),
 });
 
 const backupFixtureFileSchema = z.object({
@@ -137,13 +82,15 @@ export const importSchema = z.object({
   mode: z.enum(["merge", "replace"]).default("merge"),
   backup: z.object({
     version: z.number().int().optional(),
+    exportedAt: z.string().optional(),
     linkCategories: z.array(z.string().trim().min(1).max(40)).max(200).optional(),
     links: z.array(backupLinkSchema).max(2000).default([]),
-    servers: z.array(backupServerSchema).max(500).default([]),
     todos: z.array(backupTodoSchema).max(2000).optional(),
-    todoTemplates: z.array(backupTodoTemplateSchema).max(200).optional(),
-    todoSettings: backupTodoSettingsSchema.optional(),
     fixtureProfiles: z.array(backupFixtureProfileSchema).max(200).optional(),
+    // Legacy fields tolerated (and safely skipped) so older backups still restore cleanly
+    servers: z.array(z.unknown()).max(500).optional(),
+    todoTemplates: z.array(z.unknown()).max(200).optional(),
+    todoSettings: z.unknown().optional(),
   }),
 });
 
@@ -168,42 +115,10 @@ router.get("/", (_req, res) => {
         "SELECT title, url, category, pinned FROM links ORDER BY pinned DESC, position ASC, id DESC"
       )
       .all() as Array<Pick<LinkRow, "title" | "url" | "category" | "pinned">>;
-    const servers = db
-      .prepare(
-        "SELECT name, host, port, username, identity_file, commands FROM servers ORDER BY position ASC, id ASC"
-      )
-      .all() as Array<
-      Pick<
-        ServerRow,
-        "name" | "host" | "port" | "username" | "identity_file" | "commands"
-      >
-    >;
-    const todoTemplates = db
-      .prepare(
-        "SELECT id, title, description, priority, estimate_min, days_json, enabled, reminder_time, reminder_enabled FROM todo_templates ORDER BY position ASC, id ASC"
-      )
-      .all() as Array<
-      Pick<
-        TodoTemplateRow,
-        | "id"
-        | "title"
-        | "description"
-        | "priority"
-        | "estimate_min"
-        | "days_json"
-        | "enabled"
-        | "reminder_time"
-        | "reminder_enabled"
-      >
-    >;
-    const templateTitleById = new Map<number, string>();
-    for (const tpl of todoTemplates) {
-      templateTitleById.set(Number(tpl.id), tpl.title);
-    }
 
     const todos = db
       .prepare(
-        "SELECT id, title, description, status, priority, tags, due_label, pinned, estimate_min, template_id, template_date, reminder_time, reminder_enabled, completed_date FROM todos ORDER BY position ASC, id DESC"
+        "SELECT id, title, description, status, priority, tags, due_label, pinned, estimate_min, completed_date FROM todos ORDER BY position ASC, id DESC"
       )
       .all() as Array<
       Pick<
@@ -217,10 +132,6 @@ router.get("/", (_req, res) => {
         | "due_label"
         | "pinned"
         | "estimate_min"
-        | "template_id"
-        | "template_date"
-        | "reminder_time"
-        | "reminder_enabled"
         | "completed_date"
       >
     >;
@@ -247,11 +158,6 @@ router.get("/", (_req, res) => {
       });
       subtasksByTodoId.set(Number(st.todo_id), list);
     }
-    const todoSettings = db
-      .prepare(
-        "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled FROM todo_settings WHERE id = 1"
-      )
-      .get() as unknown as Omit<TodoSettingsRow, "id"> | undefined;
 
     const fixtureProfiles = db
       .prepare(
@@ -292,7 +198,7 @@ router.get("/", (_req, res) => {
     }
 
     res.json({
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       linkCategories: categories.map((r) => r.name),
       links: links.map((l) => ({
@@ -300,14 +206,6 @@ router.get("/", (_req, res) => {
         url: l.url,
         category: l.category,
         pinned: Boolean(l.pinned),
-      })),
-      servers: servers.map((s) => ({
-        name: s.name,
-        host: s.host,
-        port: s.port,
-        username: s.username,
-        identityFile: s.identity_file,
-        commands: s.commands,
       })),
       todos: todos.map((t) => ({
         title: t.title,
@@ -318,62 +216,9 @@ router.get("/", (_req, res) => {
         dueLabel: t.due_label,
         pinned: Boolean(t.pinned),
         estimateMin: t.estimate_min ?? null,
-        reminderTime: t.reminder_time ?? null,
-        reminderEnabled:
-          t.reminder_enabled === undefined
-            ? Boolean(t.reminder_time)
-            : Boolean(t.reminder_enabled),
         completedDate: t.completed_date ?? null,
         subtasks: subtasksByTodoId.get(Number(t.id)) ?? [],
-        templateTitle:
-          t.template_id !== null && t.template_id !== undefined
-            ? templateTitleById.get(Number(t.template_id)) ?? null
-            : null,
-        templateDate: t.template_date ?? null,
       })),
-      todoTemplates: todoTemplates.map((tpl) => {
-        let days: number[] = [0, 1, 2, 3, 4, 5, 6];
-        try {
-          const parsed: unknown = JSON.parse(tpl.days_json);
-          if (Array.isArray(parsed)) {
-            days = parsed.filter((n): n is number => typeof n === "number");
-          }
-        } catch {
-          // keep default
-        }
-        return {
-          title: tpl.title,
-          description: tpl.description,
-          priority: tpl.priority,
-          estimateMin: tpl.estimate_min ?? null,
-          days,
-          enabled: Boolean(tpl.enabled),
-          reminderTime: tpl.reminder_time ?? null,
-          reminderEnabled:
-            tpl.reminder_enabled === undefined
-              ? Boolean(tpl.reminder_time)
-              : Boolean(tpl.reminder_enabled),
-        };
-      }),
-      ...(todoSettings
-        ? {
-            todoSettings: {
-              autoRollover: Boolean(todoSettings.auto_rollover),
-              defaultView:
-                todoSettings.default_view === "calendar" ? "calendar" : "board",
-              weekStart:
-                todoSettings.week_start === "sunday" ? "sunday" : "monday",
-              hideWeekends: Boolean(todoSettings.hide_weekends),
-              dailyCapacityMin: todoSettings.daily_capacity_min ?? null,
-              defaultPriority: todoSettings.default_priority,
-              defaultEstimateMin: todoSettings.default_estimate_min ?? null,
-              notificationsEnabled:
-                todoSettings.notifications_enabled === undefined
-                  ? true
-                  : Boolean(todoSettings.notifications_enabled),
-            },
-          }
-        : {}),
       fixtureProfiles: fixtureProfiles.map((p) => ({
         name: p.name,
         method: p.method === "POST" ? "POST" : "GET",
@@ -391,19 +236,22 @@ router.get("/", (_req, res) => {
 router.post("/import", (req, res) => {
   const parsed = importSchema.safeParse(req.body);
   if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path?.length ? ` (${issue.path.join(".")})` : "";
     res.status(400).json({
-      error: parsed.error.issues[0]?.message || "Invalid backup file",
+      error: `${issue?.message || "Invalid backup file"}${where}`,
     });
     return;
   }
 
   const { mode, backup } = parsed.data;
+  const skippedLegacyServers = backup.servers?.length ?? 0;
 
   try {
     const result = withTransaction((db) => {
       if (mode === "replace") {
         db.exec(
-          "DELETE FROM links; DELETE FROM link_categories; DELETE FROM servers; DELETE FROM todos; DELETE FROM todo_templates; DELETE FROM fixture_files; DELETE FROM fixture_profiles;"
+          "DELETE FROM links; DELETE FROM link_categories; DELETE FROM todo_subtasks; DELETE FROM todos; DELETE FROM fixture_files; DELETE FROM fixture_profiles;"
         );
       }
 
@@ -486,115 +334,24 @@ router.post("/import", (req, res) => {
         }
       }
 
-      const existingServerKeys = new Set<string>();
-      let nextServerPos = 0;
-      if (mode === "merge") {
-        const existingServers = db
-          .prepare("SELECT name, host, port, username FROM servers")
-          .all() as Array<{
-          name: string;
-          host: string;
-          port: number;
-          username: string;
-        }>;
-        for (const row of existingServers) {
-          existingServerKeys.add(
-            `${row.name}\0${row.host}\0${row.port}\0${row.username}`
-          );
-        }
-        const posRow = db
-          .prepare("SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM servers")
-          .get() as { next_pos: number } | undefined;
-        nextServerPos = posRow?.next_pos ?? 0;
-      }
-
-      const serversToInsert: Array<{
-        name: string;
-        host: string;
-        port: number;
-        username: string;
-        identityFile: string;
-        commands: string;
-      }> = [];
-      for (const server of backup.servers) {
-        const key = `${server.name}\0${server.host}\0${server.port}\0${server.username}`;
-        if (mode === "merge" && existingServerKeys.has(key)) continue;
-        existingServerKeys.add(key);
-        serversToInsert.push(server);
-      }
-      if (serversToInsert.length > 0) {
-        const insertServer = db.prepare(
-          "INSERT INTO servers (name, host, port, username, identity_file, position, commands) VALUES (?, ?, ?, ?, ?, ?, ?)"
-        );
-        for (let index = 0; index < serversToInsert.length; index += 1) {
-          const server = serversToInsert[index];
-          if (!server) continue;
-          insertServer.run(
-            server.name,
-            server.host,
-            server.port,
-            server.username,
-            server.identityFile,
-            nextServerPos + index,
-            server.commands
-          );
-        }
-      }
-
-      // Import templates BEFORE todos so we can link template_id for streak preservation
-      const templateIdByTitle = new Map<string, number>();
-      const existingTemplates = db
-        .prepare("SELECT id, title FROM todo_templates")
-        .all() as Array<{ id: number; title: string }>;
-      for (const row of existingTemplates) {
-        templateIdByTitle.set(row.title, Number(row.id));
-      }
-
-      let importedTemplates = 0;
-      const incomingTemplates = backup.todoTemplates ?? [];
-      if (incomingTemplates.length > 0) {
-        const insertTpl = db.prepare(
-          "INSERT INTO todo_templates (title, description, priority, estimate_min, days_json, enabled, reminder_time, reminder_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
-        );
-        for (const tpl of incomingTemplates) {
-          if (mode === "merge" && templateIdByTitle.has(tpl.title)) continue;
-          const inserted = insertTpl.get(
-            tpl.title,
-            tpl.description,
-            tpl.priority,
-            tpl.estimateMin ?? null,
-            JSON.stringify(tpl.days ?? [0, 1, 2, 3, 4, 5, 6]),
-            tpl.enabled ? 1 : 0,
-            tpl.reminderTime ?? null,
-            (tpl.reminderEnabled ?? Boolean(tpl.reminderTime)) ? 1 : 0
-          ) as { id: number } | undefined;
-          if (inserted) {
-            templateIdByTitle.set(tpl.title, Number(inserted.id));
-            importedTemplates += 1;
-          }
-        }
-      }
-
       let importedTodos = 0;
+      let importedSubtasks = 0;
       const incomingTodos = backup.todos ?? [];
       if (incomingTodos.length > 0) {
         const existingTodoKeys = new Set<string>();
-        const existingTemplateDates = new Set<string>();
         let nextTodoPos = 0;
         if (mode === "merge") {
           const rows = db
-            .prepare("SELECT title, due_label, template_id, template_date FROM todos")
+            .prepare("SELECT title, due_label, completed_date FROM todos")
             .all() as Array<{
             title: string;
             due_label: string;
-            template_id: number | null;
-            template_date: string | null;
+            completed_date: string | null;
           }>;
           for (const row of rows) {
-            existingTodoKeys.add(`${row.title}\0${row.due_label}`);
-            if (row.template_id !== null && row.template_date) {
-              existingTemplateDates.add(`${row.template_id}\0${row.template_date}`);
-            }
+            existingTodoKeys.add(
+              `${row.title}\0${row.due_label}\0${row.completed_date ?? ""}`
+            );
           }
           const posRow = db
             .prepare("SELECT COALESCE(MAX(position) + 1, 0) AS next_pos FROM todos")
@@ -602,30 +359,15 @@ router.post("/import", (req, res) => {
           nextTodoPos = posRow?.next_pos ?? 0;
         }
         const insertTodo = db.prepare(
-          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, template_id, template_date, reminder_time, reminder_enabled, completed_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
+          "INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, position, completed_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id"
         );
         const insertSubtask = db.prepare(
           "INSERT INTO todo_subtasks (todo_id, title, done, completed_date, sort_order) VALUES (?, ?, ?, ?, ?)"
         );
         for (const todo of incomingTodos) {
-          const linkedTemplateId = todo.templateTitle
-            ? templateIdByTitle.get(todo.templateTitle) ?? null
-            : null;
-          const templateDate =
-            linkedTemplateId !== null ? todo.templateDate ?? null : null;
-
-          const key = `${todo.title}\0${todo.dueLabel}`;
-          const tplKey =
-            linkedTemplateId !== null && templateDate
-              ? `${linkedTemplateId}\0${templateDate}`
-              : null;
-
-          if (mode === "merge") {
-            if (existingTodoKeys.has(key)) continue;
-            if (tplKey && existingTemplateDates.has(tplKey)) continue;
-          }
+          const key = `${todo.title}\0${todo.dueLabel}\0${todo.completedDate ?? ""}`;
+          if (mode === "merge" && existingTodoKeys.has(key)) continue;
           existingTodoKeys.add(key);
-          if (tplKey) existingTemplateDates.add(tplKey);
 
           const inserted = insertTodo.get(
             todo.title,
@@ -637,10 +379,6 @@ router.post("/import", (req, res) => {
             todo.pinned ? 1 : 0,
             todo.estimateMin ?? null,
             nextTodoPos + importedTodos,
-            linkedTemplateId,
-            templateDate,
-            todo.reminderTime ?? null,
-            (todo.reminderEnabled ?? Boolean(todo.reminderTime)) ? 1 : 0,
             todo.completedDate ?? null
           ) as { id: number } | undefined;
           if (inserted && todo.subtasks && todo.subtasks.length > 0) {
@@ -652,58 +390,11 @@ router.post("/import", (req, res) => {
                 st.completedDate ?? null,
                 idx
               );
+              importedSubtasks += 1;
             });
           }
           importedTodos += 1;
         }
-      }
-
-      if (backup.todoSettings) {
-        const s = backup.todoSettings;
-        db.prepare("INSERT OR IGNORE INTO todo_settings (id) VALUES (1)").run();
-        const cur = db
-          .prepare(
-            "SELECT auto_rollover, default_view, week_start, hide_weekends, daily_capacity_min, default_priority, default_estimate_min, notifications_enabled FROM todo_settings WHERE id = 1"
-          )
-          .get() as unknown as Omit<TodoSettingsRow, "id">;
-        db.prepare(
-          `UPDATE todo_settings
-           SET auto_rollover = ?, default_view = ?, week_start = ?, hide_weekends = ?, daily_capacity_min = ?, default_priority = ?, default_estimate_min = ?, notifications_enabled = ?
-           WHERE id = 1`
-        ).run(
-          s.autoRollover !== undefined
-            ? s.autoRollover
-              ? 1
-              : 0
-            : cur.auto_rollover
-              ? 1
-              : 0,
-          s.defaultView ?? cur.default_view,
-          s.weekStart ?? cur.week_start,
-          s.hideWeekends !== undefined
-            ? s.hideWeekends
-              ? 1
-              : 0
-            : cur.hide_weekends
-              ? 1
-              : 0,
-          s.dailyCapacityMin !== undefined
-            ? s.dailyCapacityMin
-            : cur.daily_capacity_min,
-          s.defaultPriority ?? cur.default_priority,
-          s.defaultEstimateMin !== undefined
-            ? s.defaultEstimateMin
-            : cur.default_estimate_min,
-          s.notificationsEnabled !== undefined
-            ? s.notificationsEnabled
-              ? 1
-              : 0
-            : cur.notifications_enabled === undefined
-              ? 1
-              : cur.notifications_enabled
-                ? 1
-                : 0
-        );
       }
 
       let importedFixtureProfiles = 0;
@@ -753,11 +444,11 @@ router.post("/import", (req, res) => {
       return {
         mode,
         importedLinks: linksToInsert.length,
-        importedServers: serversToInsert.length,
         importedTodos,
-        importedTemplates,
+        importedSubtasks,
         importedFixtureProfiles,
         importedFixtureFiles,
+        skippedLegacyServers,
       };
     });
 

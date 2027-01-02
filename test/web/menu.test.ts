@@ -7,11 +7,11 @@ import {
 
 test("parseMenuHash resolves known pages and rejects unknown values", () => {
   assert.equal(parseMenuHash("#links"), "links");
-  assert.equal(parseMenuHash("#servers"), "servers");
+  assert.equal(parseMenuHash("#servers"), null);
   assert.equal(parseMenuHash("#json-diff"), "json-diff");
   assert.equal(parseMenuHash("#todo"), "todo");
   assert.equal(parseMenuHash("#settings"), "settings");
-  assert.equal(parseMenuHash("servers"), "servers");
+  assert.equal(parseMenuHash("servers"), null);
   assert.equal(parseMenuHash("#unknown"), null);
   assert.equal(parseMenuHash(""), null);
 });

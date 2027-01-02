@@ -8,29 +8,17 @@ export const backupDataSchema = z.object({
   links: z
     .array(
       z.object({
-        title: z.string(),
-        url: z.string(),
+        title: z.string().min(1, "Link title is required"),
+        url: z.string().url("Link must be a valid URL"),
         category: z.string().optional().default("General"),
         pinned: z.boolean().optional().default(false),
-      })
-    )
-    .default([]),
-  servers: z
-    .array(
-      z.object({
-        name: z.string(),
-        host: z.string(),
-        port: z.number().optional().default(22),
-        username: z.string(),
-        identityFile: z.string().optional().default(""),
-        commands: z.string(),
       })
     )
     .default([]),
   todos: z
     .array(
       z.object({
-        title: z.string(),
+        title: z.string().min(1, "Task title is required"),
         description: z.string().optional().default(""),
         status: z.enum(["todo", "in-progress", "done"]).optional().default("todo"),
         priority: z.enum(["high", "medium", "low"]).optional().default("medium"),
@@ -38,61 +26,35 @@ export const backupDataSchema = z.object({
         dueLabel: z.string().optional().default(""),
         pinned: z.boolean().optional().default(false),
         estimateMin: z.number().int().positive().nullable().optional(),
-        reminderTime: z.string().nullable().optional(),
-        reminderEnabled: z.boolean().optional(),
         completedDate: z.string().nullable().optional(),
         subtasks: z
           .array(
             z.object({
-              title: z.string(),
+              title: z.string().min(1),
               done: z.boolean().optional().default(false),
               completedDate: z.string().nullable().optional(),
             })
           )
           .optional(),
+        reminderTime: z.string().nullable().optional(),
+        reminderEnabled: z.boolean().optional(),
         templateTitle: z.string().nullable().optional(),
         templateDate: z.string().nullable().optional(),
       })
     )
     .optional(),
-  todoTemplates: z
-    .array(
-      z.object({
-        title: z.string(),
-        description: z.string().optional().default(""),
-        priority: z.enum(["high", "medium", "low"]).optional().default("medium"),
-        estimateMin: z.number().int().positive().nullable().optional(),
-        days: z.array(z.number().int().min(0).max(6)).optional(),
-        enabled: z.boolean().optional().default(true),
-        reminderTime: z.string().nullable().optional(),
-        reminderEnabled: z.boolean().optional(),
-      })
-    )
-    .optional(),
-  todoSettings: z
-    .object({
-      autoRollover: z.boolean().optional(),
-      defaultView: z.enum(["board", "calendar"]).optional(),
-      weekStart: z.enum(["monday", "sunday"]).optional(),
-      hideWeekends: z.boolean().optional(),
-      dailyCapacityMin: z.number().int().positive().nullable().optional(),
-      defaultPriority: z.enum(["high", "medium", "low"]).optional(),
-      defaultEstimateMin: z.number().int().positive().nullable().optional(),
-      notificationsEnabled: z.boolean().optional(),
-    })
-    .optional(),
   fixtureProfiles: z
     .array(
       z.object({
-        name: z.string(),
+        name: z.string().min(1),
         method: z.enum(["GET", "POST"]).optional().default("GET"),
-        urlTemplate: z.string(),
+        urlTemplate: z.string().min(1),
         bodyTemplate: z.string().optional().default('{"requestId":"{{requestId}}"}'),
         files: z
           .array(
             z.object({
-              fileName: z.string(),
-              relativePath: z.string(),
+              fileName: z.string().min(1),
+              relativePath: z.string().min(1),
               content: z.string(),
             })
           )
@@ -101,6 +63,10 @@ export const backupDataSchema = z.object({
       })
     )
     .optional(),
+  // Legacy fields tolerated so older backup files still validate & restore cleanly
+  servers: z.array(z.unknown()).optional(),
+  todoTemplates: z.array(z.unknown()).optional(),
+  todoSettings: z.unknown().optional(),
 });
 
 export type BackupData = z.infer<typeof backupDataSchema>;
@@ -108,11 +74,11 @@ export type BackupData = z.infer<typeof backupDataSchema>;
 const importResultSchema = z.object({
   mode: z.enum(["merge", "replace"]),
   importedLinks: z.number(),
-  importedServers: z.number(),
   importedTodos: z.number().optional().default(0),
-  importedTemplates: z.number().optional().default(0),
+  importedSubtasks: z.number().optional().default(0),
   importedFixtureProfiles: z.number().optional().default(0),
   importedFixtureFiles: z.number().optional().default(0),
+  skippedLegacyServers: z.number().optional().default(0),
 });
 
 export type ImportBackupResult = z.infer<typeof importResultSchema>;

@@ -243,16 +243,18 @@ export function FixtureProfilesSettings() {
         <h2 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Testcase Compare Endpoints
         </h2>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={openCreate}
-          className="h-7 gap-1 px-2.5 text-xs"
-        >
-          <Plus className="size-3.5" />
-          Add feature
-        </Button>
+        {profiles.length > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openCreate}
+            className="h-7 gap-1 px-2.5 text-xs"
+          >
+            <Plus className="size-3.5" />
+            Add feature
+          </Button>
+        )}
       </div>
 
       <input
@@ -269,14 +271,16 @@ export function FixtureProfilesSettings() {
             Loading feature endpoints...
           </div>
         ) : profiles.length === 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
-            <div>
+          <div className="flex items-center justify-between gap-6 px-4 py-4">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">
                 No Playwright features configured
               </div>
-              <div className="text-xs text-muted-foreground">
-                Add an endpoint template and upload your expected `.txt`/`.json`
-                ZIP to search &amp; compare testcases from JSON Diff.
+              <div className="mt-0.5 text-xs text-muted-foreground">
+                Add an endpoint template and upload your expected{" "}
+                <code className="font-mono">.txt</code>/
+                <code className="font-mono">.json</code> ZIP to search &amp;
+                compare testcases from JSON Diff.
               </div>
             </div>
             <Button
@@ -284,7 +288,7 @@ export function FixtureProfilesSettings() {
               variant="outline"
               size="sm"
               onClick={openCreate}
-              className="gap-1.5"
+              className="shrink-0 gap-1.5"
             >
               <Plus className="size-3.5" />
               Add feature

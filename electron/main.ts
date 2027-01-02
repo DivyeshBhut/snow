@@ -5,10 +5,12 @@ import {
   Menu,
   nativeImage,
   net,
+  safeStorage,
   screen,
   shell,
   Tray,
 } from "electron";
+import crypto from "node:crypto";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +31,7 @@ function supportsWindowTranslucency(): boolean {
 }
 
 const TRANSLUCENT_SIDEBAR_SUPPORTED = supportsWindowTranslucency();
+const HEX_KEY_RE = /^[0-9a-f]{64}$/i;
 
 interface StoredWindowState {
   width: number;
@@ -53,6 +56,7 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let apiHandle: ApiServerHandle | null = null;
 let apiBaseUrl = "";
+const apiAuthToken = crypto.randomBytes(32).toString("hex");
 let saveBoundsTimer: NodeJS.Timeout | null = null;
 let desktopPrefs: DesktopPrefs = { closeToTray: true, openAtLogin: false };
 
@@ -112,6 +116,60 @@ function saveDesktopPrefs(): void {
   } catch {
     // Best-effort persistence
   }
+}
+
+/**
+ * Stores the workspace encryption key using OS-backed Electron safeStorage.
+ * Automatically migrates any legacy plaintext `.encryption-key` file into
+ * `encryption-key.enc` and deletes the plaintext copy.
+ */
+function loadOrCreateEncryptionKeyHex(userDataDir: string): string | undefined {
+  if (!safeStorage.isEncryptionAvailable()) {
+    return undefined;
+  }
+
+  const encryptedPath = path.join(userDataDir, "encryption-key.enc");
+  const legacyPath = path.join(userDataDir, ".encryption-key");
+
+  if (fsSync.existsSync(encryptedPath)) {
+    try {
+      const cipher = fsSync.readFileSync(encryptedPath);
+      const decrypted = safeStorage.decryptString(cipher).trim();
+      if (HEX_KEY_RE.test(decrypted)) {
+        return decrypted;
+      }
+    } catch {
+      // Fall through to legacy migration or regeneration
+    }
+  }
+
+  let keyHex: string | null = null;
+  if (fsSync.existsSync(legacyPath)) {
+    try {
+      const raw = fsSync.readFileSync(legacyPath, "utf8").trim();
+      if (HEX_KEY_RE.test(raw)) {
+        keyHex = raw;
+      }
+    } catch {
+      // Ignore unreadable legacy file
+    }
+  }
+
+  if (!keyHex) {
+    keyHex = crypto.randomBytes(32).toString("hex");
+  }
+
+  try {
+    const encrypted = safeStorage.encryptString(keyHex);
+    fsSync.writeFileSync(encryptedPath, encrypted, { mode: 0o600 });
+    if (fsSync.existsSync(legacyPath)) {
+      fsSync.unlinkSync(legacyPath);
+    }
+  } catch {
+    // Best effort: still return keyHex in memory
+  }
+
+  return keyHex;
 }
 
 function loadWindowState(): StoredWindowState | null {
@@ -188,6 +246,9 @@ function scheduleWindowStateSave(): void {
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
+    if (apiBaseUrl) {
+      loadAppContent();
+    }
   }
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -242,7 +303,10 @@ async function startLocalApi(): Promise<void> {
       host: string;
       port: number;
       dbPath: string;
-      encryptionKeyFile: string;
+      encryptionKeyFile?: string;
+      encryptionKeyHex?: string;
+      authToken: string;
+      serveWebDir?: string;
       fetcher?: (input: string | URL, init?: RequestInit) => Promise<Response>;
     }) => Promise<ApiServerHandle>;
   };
@@ -262,16 +326,37 @@ async function startLocalApi(): Promise<void> {
     }
   }
 
+  const encryptionKeyHex = loadOrCreateEncryptionKeyHex(userDataDir);
+  const serveWebDir = app.isPackaged
+    ? path.resolve(__dirname, "../apps/web/dist")
+    : undefined;
+
   apiHandle = await mod.startApiServer({
     host: "127.0.0.1",
     port: 0,
     dbPath: snowDbPath,
-    encryptionKeyFile: path.join(userDataDir, ".encryption-key"),
+    ...(encryptionKeyHex
+      ? { encryptionKeyHex }
+      : { encryptionKeyFile: path.join(userDataDir, ".encryption-key") }),
+    authToken: apiAuthToken,
+    ...(serveWebDir ? { serveWebDir } : {}),
     // Use Chromium's network stack so corporate proxies and Windows root CAs work.
     fetcher: (input, init) =>
       net.fetch(typeof input === "string" ? input : input.toString(), init),
   });
   apiBaseUrl = `http://127.0.0.1:${apiHandle.port}`;
+}
+
+function loadAppContent(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else if (!app.isPackaged) {
+    void mainWindow.loadURL("http://localhost:5173");
+  } else if (apiBaseUrl) {
+    // Serve packaged UI from the local loopback API so requests are same-origin (never Origin: null).
+    void mainWindow.loadURL(apiBaseUrl);
+  }
 }
 
 function createWindow(): void {
@@ -289,6 +374,7 @@ function createWindow(): void {
     title: "Snow",
     frame: false,
     autoHideMenuBar: true,
+    show: true,
     backgroundColor: TRANSLUCENT_SIDEBAR_SUPPORTED ? "#00000000" : "#111317",
     ...(process.platform === "win32" && TRANSLUCENT_SIDEBAR_SUPPORTED
       ? { backgroundMaterial: "acrylic" }
@@ -297,7 +383,7 @@ function createWindow(): void {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -328,20 +414,24 @@ function createWindow(): void {
     }
     return { action: "deny" };
   });
-
-  if (process.env.VITE_DEV_SERVER_URL) {
-    void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  } else if (!app.isPackaged) {
-    void mainWindow.loadURL("http://localhost:5173");
-  } else {
-    void mainWindow.loadFile(
-      path.resolve(__dirname, "../apps/web/dist/index.html")
-    );
-  }
 }
 
 ipcMain.on("api:get-base-url", (event) => {
   event.returnValue = apiBaseUrl;
+});
+
+ipcMain.on("api:get-auth-token", (event) => {
+  event.returnValue = apiAuthToken;
+});
+
+ipcMain.on("app:get-info", (event) => {
+  event.returnValue = {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: process.platform,
+  };
 });
 
 ipcMain.on("window:supports-translucent", (event) => {
@@ -419,12 +509,16 @@ if (!gotLock) {
       app.setAppUserModelId("com.snow.desktop");
     }
     loadDesktopPrefs();
-    await startLocalApi();
+    // Show the window frame immediately before the local API finishes initializing.
     createWindow();
     createTray();
+    await startLocalApi();
+    loadAppContent();
+
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
+        loadAppContent();
       } else {
         showMainWindow();
       }

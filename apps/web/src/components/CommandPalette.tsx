@@ -7,7 +7,6 @@ import {
   Link2,
   Moon,
   Search,
-  Server as ServerIcon,
   Settings,
   Sun,
 } from "lucide-react";
@@ -20,13 +19,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { listLinks, type Link } from "@/lib/linksApi";
-import { listServers, type Server } from "@/lib/serversApi";
 import { writeStoredValue } from "@/lib/storage";
 import { cn, formatHostname } from "@/lib/utils";
 
 interface CommandItem {
   id: string;
-  group: "Pages" | "Servers" | "Folders" | "Links" | "Preferences";
+  group: "Pages" | "Folders" | "Links" | "Preferences";
   label: string;
   subtitle?: string;
   keywords: string;
@@ -51,7 +49,6 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [links, setLinks] = useState<Link[]>([]);
-  const [servers, setServers] = useState<Server[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -62,11 +59,12 @@ export function CommandPalette({
     setActiveIndex(0);
     let cancelled = false;
     setLoading(true);
-    Promise.allSettled([listLinks(), listServers()])
-      .then(([linksRes, serversRes]) => {
-        if (cancelled) return;
-        if (linksRes.status === "fulfilled") setLinks(linksRes.value);
-        if (serversRes.status === "fulfilled") setServers(serversRes.value);
+    listLinks()
+      .then((loadedLinks) => {
+        if (!cancelled) setLinks(loadedLinks);
+      })
+      .catch(() => {
+        // ignore palette load failures
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -90,14 +88,6 @@ export function CommandPalette({
         keywords: "links bookmarks urls folders",
         icon: Link2,
         onSelect: () => closeAndRun(() => onSelectMenu("links")),
-      },
-      {
-        id: "page-servers",
-        group: "Pages",
-        label: "Go to Servers",
-        keywords: "servers ssh commands terminal",
-        icon: ServerIcon,
-        onSelect: () => closeAndRun(() => onSelectMenu("servers")),
       },
       {
         id: "page-json-diff",
@@ -143,23 +133,6 @@ export function CommandPalette({
       },
     ];
 
-    const serverItems: CommandItem[] = servers.map((server) => ({
-      id: `server-${server.id}`,
-      group: "Servers",
-      label: server.name,
-      subtitle: `${server.username}@${server.host}:${server.port}`,
-      keywords: `server ${server.name} ${server.host} ${server.username}`,
-      icon: ServerIcon,
-      onSelect: () =>
-        closeAndRun(() => {
-          writeStoredValue("utility.servers.selectedId", String(server.id));
-          window.dispatchEvent(
-            new CustomEvent("utility:select-server", { detail: server.id })
-          );
-          onSelectMenu("servers");
-        }),
-    }));
-
     const seenFolders = new Set<string>();
     const folderItems: CommandItem[] = [];
     for (const link of links) {
@@ -197,14 +170,8 @@ export function CommandPalette({
         }),
     }));
 
-    return [
-      ...serverItems,
-      ...folderItems,
-      ...linkItems,
-      ...pageItems,
-      ...prefItems,
-    ];
-  }, [links, servers, theme, onOpenChange, onSelectMenu, onSelectTheme]);
+    return [...folderItems, ...linkItems, ...pageItems, ...prefItems];
+  }, [links, theme, onOpenChange, onSelectMenu, onSelectTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -249,7 +216,7 @@ export function CommandPalette({
       >
         <DialogTitle className="sr-only">Quick Switcher</DialogTitle>
         <DialogDescription className="sr-only">
-          Jump to pages, servers, link folders, or open saved links.
+          Jump to pages, link folders, or open saved links.
         </DialogDescription>
         <div className="flex items-center gap-2.5 border-b border-border/70 px-4 py-3">
           <Search className="size-4 shrink-0 text-muted-foreground" />
@@ -259,7 +226,7 @@ export function CommandPalette({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Jump to server, link, folder, or page..."
+            placeholder="Jump to link, folder, or page..."
             aria-label="Search commands"
             className="h-7 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
@@ -275,7 +242,7 @@ export function CommandPalette({
         <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-              {loading ? "Loading..." : "No matching links, servers, or pages."}
+              {loading ? "Loading..." : "No matching links, folders, or pages."}
             </div>
           ) : (
             filtered.map((item, idx) => {

@@ -5,8 +5,18 @@ export interface DesktopPrefs {
   openAtLogin: boolean;
 }
 
+export interface DesktopAppInfo {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+}
+
 export interface DesktopApi {
   apiBaseUrl: string;
+  apiAuthToken: string;
+  appInfo: DesktopAppInfo;
   minimizeWindow: () => Promise<void>;
   toggleMaximizeWindow: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
@@ -21,12 +31,22 @@ export interface DesktopApi {
 }
 
 const apiBaseUrl = ipcRenderer.sendSync("api:get-base-url") as string;
+const apiAuthToken = ipcRenderer.sendSync("api:get-auth-token") as string;
+const appInfo = ipcRenderer.sendSync("app:get-info") as DesktopAppInfo;
 const supportsTranslucentSidebar = Boolean(
   ipcRenderer.sendSync("window:supports-translucent")
 );
 
 const api: DesktopApi = {
   apiBaseUrl: typeof apiBaseUrl === "string" ? apiBaseUrl : "",
+  apiAuthToken: typeof apiAuthToken === "string" ? apiAuthToken : "",
+  appInfo: appInfo ?? {
+    version: "0.1.0",
+    electron: "",
+    chrome: "",
+    node: "",
+    platform: "",
+  },
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("window:maximize-toggle"),
   closeWindow: () => ipcRenderer.invoke("window:close"),

@@ -8,6 +8,7 @@
     "dev:web": "pnpm --filter web dev",
     "dev:api": "pnpm --filter api dev",
     "electron:dev": "concurrently -k \"pnpm --filter web dev\" \"wait-on http://localhost:5173 && electron .\"",
+    "lint": "eslint .",
     "typecheck": "pnpm --filter api build && pnpm --filter web build && tsc -p tsconfig.electron.json --noEmit",
     "build": "pnpm -r build && tsc -p tsconfig.electron.json",
     "test": "node test/run.mjs",
@@ -42,26 +43,27 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "cpu-features",
       "electron",
       "electron-winstaller",
-      "esbuild",
-      "ssh2"
+      "esbuild"
     ]
   },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "fflate": "^0.8.4",
-    "ssh2": "^1.17.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.13.0",
     "concurrently": "^9.1.2",
     "electron": "^35.0.0",
     "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "^5.7.3",
+    "typescript-eslint": "^8.79.0",
     "wait-on": "^8.0.2"
   }
 }

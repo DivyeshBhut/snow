@@ -5,8 +5,8 @@ import {
   Loader2Icon,
   XCircleIcon,
   XIcon,
-} from "lucide-react"
-import { Toaster as Sonner, type ToasterProps } from "sonner"
+} from "lucide-react";
+import { Toaster as Sonner, type ToasterProps } from "sonner";
 
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
@@ -15,8 +15,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       position="bottom-center"
       expand={false}
       visibleToasts={3}
-      gap={10}
+      gap={8}
       offset={20}
+      duration={3200}
       closeButton
       className="toaster group utility-toaster app-no-drag"
       icons={{
@@ -24,7 +25,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           <CheckCircle2Icon className="size-4 text-emerald-600 dark:text-emerald-400" />
         ),
         info: (
-          <InfoIcon className="size-4 text-[#3a85f7] dark:text-[#5d99f8]" />
+          <InfoIcon className="size-4 text-[#4f72b5] dark:text-[#9eb7e5]" />
         ),
         warning: (
           <AlertTriangleIcon className="size-4 text-amber-600 dark:text-amber-400" />
@@ -33,7 +34,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
         loading: (
           <Loader2Icon className="size-4 animate-spin text-muted-foreground" />
         ),
-        close: <XIcon className="size-3" />,
+        close: <XIcon className="size-3.5" />,
       }}
       toastOptions={{
         classNames: {
@@ -47,7 +48,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       style={
         {
-          "--normal-bg": "color-mix(in srgb, var(--popover) 92%, transparent)",
+          "--normal-bg": "color-mix(in srgb, var(--popover) 95%, transparent)",
           "--normal-text": "var(--popover-foreground)",
           "--normal-border": "var(--border)",
           "--border-radius": "12px",
@@ -55,7 +56,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       {...props}
     />
-  )
-}
+  );
+};
 
-export { Toaster }
+export { Toaster };

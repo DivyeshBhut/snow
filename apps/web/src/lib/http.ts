@@ -7,6 +7,21 @@ export function apiUrl(url: string): string {
   return base ? `${base}${url}` : url;
 }
 
+export function withApiAuth(init?: RequestInit): RequestInit {
+  const token =
+    typeof window !== "undefined" ? window.desktopApi?.apiAuthToken : undefined;
+  if (!token) return init ?? {};
+  const headers = new Headers(init?.headers);
+  if (!headers.has("X-Snow-Token")) {
+    headers.set("X-Snow-Token", token);
+  }
+  return { ...init, headers };
+}
+
+export function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  return fetch(apiUrl(url), withApiAuth(init));
+}
+
 const apiErrorBodySchema = z.object({
   error: z.string().optional(),
 });
@@ -40,7 +55,7 @@ export async function requestJson<T>({
   init,
   fallbackError,
 }: RequestJsonOptions<T>): Promise<T> {
-  const res = await fetch(apiUrl(url), init);
+  const res = await apiFetch(url, init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));
   }
@@ -59,7 +74,7 @@ export async function requestVoid({
   init,
   fallbackError,
 }: RequestVoidOptions): Promise<void> {
-  const res = await fetch(apiUrl(url), init);
+  const res = await apiFetch(url, init);
   if (!res.ok) {
     throw new Error(await readApiErrorMessage(res, fallbackError));
   }

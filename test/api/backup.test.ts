@@ -6,25 +6,31 @@ test("importSchema parses valid merge and replace payloads with defaults", () =>
   const parsed = importSchema.parse({
     backup: {
       links: [{ title: "Docs", url: "https://example.com" }],
-      servers: [
-        {
-          name: "QA",
-          host: "10.0.0.1",
-          username: "deploy",
-          commands: "uptime",
-        },
-      ],
+      todos: [{ title: "Ship release", status: "done", completedDate: "2027-01-01" }],
     },
   });
 
   assert.equal(parsed.mode, "merge");
   assert.equal(parsed.backup.links[0]?.category, "General");
   assert.equal(parsed.backup.links[0]?.pinned, false);
-  assert.equal(parsed.backup.servers[0]?.port, 22);
-  assert.equal(parsed.backup.servers[0]?.identityFile, "");
+  assert.equal(parsed.backup.todos?.[0]?.completedDate, "2027-01-01");
 });
 
-test("importSchema rejects invalid URLs, hosts, ports, and empty commands", () => {
+test("importSchema tolerates legacy servers, todoTemplates, and todoSettings", () => {
+  const parsed = importSchema.safeParse({
+    mode: "merge",
+    backup: {
+      version: 3,
+      links: [{ title: "Legacy", url: "https://legacy.example.com" }],
+      servers: [{ name: "Old SSH" }],
+      todoTemplates: [{ title: "Old daily" }],
+      todoSettings: { autoRollover: true },
+    },
+  });
+  assert.equal(parsed.success, true);
+});
+
+test("importSchema rejects invalid URLs, dates, and fixture URLs", () => {
   assert.equal(
     importSchema.safeParse({
       mode: "replace",
@@ -36,47 +42,7 @@ test("importSchema rejects invalid URLs, hosts, ports, and empty commands", () =
   assert.equal(
     importSchema.safeParse({
       backup: {
-        servers: [
-          {
-            name: "Bad Host",
-            host: "example.com;rm -rf /",
-            username: "deploy",
-            commands: "uptime",
-          },
-        ],
-      },
-    }).success,
-    false
-  );
-
-  assert.equal(
-    importSchema.safeParse({
-      backup: {
-        servers: [
-          {
-            name: "Bad Port",
-            host: "10.0.0.1",
-            port: 70000,
-            username: "deploy",
-            commands: "uptime",
-          },
-        ],
-      },
-    }).success,
-    false
-  );
-
-  assert.equal(
-    importSchema.safeParse({
-      backup: {
-        servers: [
-          {
-            name: "Empty Cmd",
-            host: "10.0.0.1",
-            username: "deploy",
-            commands: "   ",
-          },
-        ],
+        todos: [{ title: "Bad date", completedDate: "2027/01/01" }],
       },
     }).success,
     false
@@ -90,20 +56,6 @@ test("importSchema rejects invalid URLs, hosts, ports, and empty commands", () =
             name: "Bad URL",
             method: "GET",
             urlTemplate: "ftp://invalid.example.com",
-          },
-        ],
-      },
-    }).success,
-    false
-  );
-
-  assert.equal(
-    importSchema.safeParse({
-      backup: {
-        todoTemplates: [
-          {
-            title: "No days",
-            days: [],
           },
         ],
       },

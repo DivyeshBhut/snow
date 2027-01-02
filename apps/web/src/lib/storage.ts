@@ -30,9 +30,6 @@ export function writeStoredValue(key: string, value: string | null): void {
 const LAYOUT_STORAGE_KEYS = [
   "utility.jsonDiff.split",
   "utility.jsonDiff.collapsed",
-  "utility.servers.split",
-  "utility.servers.collapsed",
-  "utility.servers.selectedId",
   "utility.links.activeFolder",
 ] as const;
 

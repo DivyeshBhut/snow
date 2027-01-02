@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
-import { ExternalLink, Link2, Plus, Search, X } from "lucide-react";
+import { ExternalLink, Link2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -13,7 +13,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { LinkFormDialog } from "@/components/links/LinkFormDialog";
 import { LinkListItem } from "@/components/links/LinkListItem";
 import { LinksSidebar } from "@/components/links/LinksSidebar";
@@ -33,8 +32,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
     loading,
     activeFolder,
     setActiveFolder,
-    query,
-    setQuery,
     copiedId,
     groups,
     categories,
@@ -63,23 +60,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Link | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    function handleSlashKey(event: globalThis.KeyboardEvent) {
-      if (
-        event.key === "/" &&
-        !(event.target instanceof HTMLInputElement) &&
-        !(event.target instanceof HTMLTextAreaElement) &&
-        !(event.target instanceof HTMLSelectElement)
-      ) {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", handleSlashKey);
-    return () => window.removeEventListener("keydown", handleSlashKey);
-  }, []);
 
   function openAddDialog() {
     setEditingLink(null);
@@ -145,27 +125,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
 
   const navbarControls = (
     <div className="flex items-center gap-2">
-      <div className="relative hidden sm:block">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          ref={searchRef}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search links... ( / )"
-          aria-label="Search links"
-          className="h-8 w-52 rounded-lg pr-7 pl-8 text-xs md:w-60"
-        />
-        {query && (
-          <button
-            type="button"
-            onClick={() => setQuery("")}
-            aria-label="Clear search"
-            className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        )}
-      </div>
       <Button
         type="button"
         size="sm"
@@ -225,17 +184,6 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
               </div>
 
               <div className="flex items-center gap-2">
-                {query && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setQuery("")}
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                  >
-                    Clear search
-                  </Button>
-                )}
                 {folderItems.length > 0 && (
                   <Button
                     type="button"
@@ -274,7 +222,7 @@ export function LinksPage({ headerActionsContainer }: LinksPageProps) {
                     <p className="mt-1 text-xs text-muted-foreground">
                       {links.length === 0
                         ? "Click Add link to save your first bookmark."
-                        : "Try clearing your search or picking another folder."}
+                        : "Try picking another folder or adding a link here."}
                     </p>
                   </div>
                 </div>

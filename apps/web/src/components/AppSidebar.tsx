@@ -5,7 +5,6 @@ import {
   FileJson,
   Link2,
   PanelLeft,
-  Server,
   Settings,
   Snowflake,
 } from "lucide-react";
@@ -24,7 +23,7 @@ import {
 import { HoverTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-export type ActiveMenu = "links" | "servers" | "json-diff" | "todo" | "settings";
+export type ActiveMenu = "links" | "json-diff" | "todo" | "settings";
 
 interface AppSidebarProps {
   activeMenu: ActiveMenu;
@@ -44,7 +43,6 @@ const TOP_ITEMS: ReadonlyArray<{
   icon: typeof Link2;
 }> = [
   { id: "links", label: "Links", icon: Link2 },
-  { id: "servers", label: "Servers", icon: Server },
   { id: "json-diff", label: "JSON Diff", icon: FileJson },
   { id: "todo", label: "Task", icon: CheckSquare },
 ];
