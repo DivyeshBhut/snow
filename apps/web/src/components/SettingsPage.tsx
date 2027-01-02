@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 import type { MotionLevel, Theme, UiSize } from "@/App";
 import { FixtureProfilesSettings } from "@/components/FixtureProfilesSettings";
+import { JiraSettings } from "@/components/JiraSettings";
 import {
   SETTINGS_SECTION_META,
   type SettingsSection,
@@ -605,6 +606,8 @@ export function SettingsPage({
       )}
 
       {section === "compare" && <FixtureProfilesSettings />}
+
+      {section === "jira" && <JiraSettings />}
 
       {section === "backup" && (
         <SettingsGroup caption="JSON Backup & Restore">

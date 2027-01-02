@@ -7,6 +7,7 @@ import type {
   LinkId,
   TodoId,
   TodoTemplateId,
+  WorklogId,
 } from "./ids.js";
 
 export interface LinkRow {
@@ -53,6 +54,11 @@ export interface TodoRow {
   reminder_time?: string | null;
   reminder_enabled?: number | boolean;
   completed_date?: string | null;
+  jira_key?: string | null;
+  jira_started?: string | null;
+  jira_status?: string | null;
+  jira_worklog_id?: string | null;
+  jira_error?: string | null;
   created_at: string;
 }
 
@@ -91,6 +97,41 @@ export interface TodoSettingsRow {
   default_priority: string;
   default_estimate_min: number | null;
   notifications_enabled?: number | boolean;
+}
+
+export interface JiraSettingsRow {
+  id: number;
+  base_url: string;
+  email: string;
+  api_token_enc: string;
+  updated_at: string;
+}
+
+export type WorklogStatus = "draft" | "pushing" | "pushed" | "failed";
+
+export interface WorklogRow {
+  id: WorklogId;
+  issue_key: string;
+  work_date: string;
+  started: string;
+  seconds: number;
+  comment: string;
+  status: WorklogStatus;
+  jira_worklog_id: string | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface JiraIssueRow {
+  key: string;
+  summary: string;
+  status_name: string;
+  source: "jira" | "custom";
+  pinned: number | boolean;
+  parent_key?: string | null;
+  parent_summary?: string | null;
+  issue_type?: string | null;
+  updated_at: string;
 }
 
 export interface Migration {
@@ -261,6 +302,68 @@ export const migrations: Migration[] = [
       );`,
       `CREATE INDEX IF NOT EXISTS todo_subtasks_todo_sort_idx
         ON todo_subtasks (todo_id, sort_order ASC, id ASC);`,
+    ],
+  },
+  {
+    version: 8,
+    name: "jira_worklogs",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS jira_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        base_url TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        api_token_enc TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+      `INSERT OR IGNORE INTO jira_settings (id) VALUES (1);`,
+      `CREATE TABLE IF NOT EXISTS worklogs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_key TEXT NOT NULL,
+        work_date TEXT NOT NULL,
+        started TEXT NOT NULL,
+        seconds INTEGER NOT NULL,
+        comment TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft',
+        jira_worklog_id TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+      `CREATE INDEX IF NOT EXISTS worklogs_date_idx
+        ON worklogs (work_date, id ASC);`,
+    ],
+  },
+  {
+    version: 9,
+    name: "todo_jira_fields",
+    statements: [
+      `ALTER TABLE todos ADD COLUMN jira_key TEXT;`,
+      `ALTER TABLE todos ADD COLUMN jira_started TEXT;`,
+      `ALTER TABLE todos ADD COLUMN jira_status TEXT NOT NULL DEFAULT 'draft';`,
+      `ALTER TABLE todos ADD COLUMN jira_worklog_id TEXT;`,
+      `ALTER TABLE todos ADD COLUMN jira_error TEXT;`,
+    ],
+  },
+  {
+    version: 10,
+    name: "jira_issues_cache",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS jira_issues (
+        key TEXT PRIMARY KEY,
+        summary TEXT NOT NULL DEFAULT '',
+        status_name TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'jira',
+        pinned INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );`,
+    ],
+  },
+  {
+    version: 11,
+    name: "jira_issue_parent",
+    statements: [
+      `ALTER TABLE jira_issues ADD COLUMN parent_key TEXT;`,
+      `ALTER TABLE jira_issues ADD COLUMN parent_summary TEXT;`,
+      `ALTER TABLE jira_issues ADD COLUMN issue_type TEXT;`,
     ],
   },
 ];

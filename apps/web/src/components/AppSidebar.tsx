@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import {
   ArrowLeft,
   CheckSquare,
+  Clock,
   FileJson,
   Link2,
   PanelLeft,
@@ -23,7 +24,7 @@ import {
 import { HoverTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-export type ActiveMenu = "links" | "json-diff" | "todo" | "settings";
+export type ActiveMenu = "links" | "json-diff" | "todo" | "worklog" | "settings";
 
 interface AppSidebarProps {
   activeMenu: ActiveMenu;
@@ -45,6 +46,7 @@ const TOP_ITEMS: ReadonlyArray<{
   { id: "links", label: "Links", icon: Link2 },
   { id: "json-diff", label: "JSON Diff", icon: FileJson },
   { id: "todo", label: "Task", icon: CheckSquare },
+  { id: "worklog", label: "Worklog", icon: Clock },
 ];
 
 function RailTooltip({

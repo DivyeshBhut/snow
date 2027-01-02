@@ -23,6 +23,16 @@ export const daysArraySchema = z
   .min(1, "Select at least one day")
   .max(7);
 
+export const jiraKeySchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .refine(
+    (v) => v === "" || /^[A-Z][A-Z0-9_]*-\d+$/.test(v),
+    "Jira key must look like SNOW-142"
+  )
+  .transform((v) => (v === "" ? null : v));
+
 export const createTodoSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(200),
   description: z.string().max(2000).optional().default(""),
@@ -39,6 +49,7 @@ export const createTodoSchema = z.object({
   reminderTime: reminderTimeSchema.nullable().optional(),
   reminderEnabled: z.boolean().optional(),
   completedDate: isoDateSchema.nullable().optional(),
+  jiraKey: jiraKeySchema.nullable().optional(),
 });
 
 export const updateTodoSchema = z
@@ -54,6 +65,7 @@ export const updateTodoSchema = z
     reminderTime: reminderTimeSchema.nullable().optional(),
     reminderEnabled: z.boolean().optional(),
     completedDate: isoDateSchema.nullable().optional(),
+    jiraKey: jiraKeySchema.nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields provided to update",
@@ -129,7 +141,7 @@ export const syncPayloadSchema = z.object({
 });
 
 export const SELECT_COLUMNS =
-  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, reminder_time, reminder_enabled, completed_date, created_at";
+  "id, title, description, status, priority, tags, due_label, pinned, position, estimate_min, template_id, template_date, reminder_time, reminder_enabled, completed_date, jira_key, jira_started, jira_status, jira_worklog_id, jira_error, created_at";
 
 export const SUBTASK_COLUMNS =
   "id, todo_id, title, done, completed_date, sort_order, created_at";
@@ -203,6 +215,13 @@ export function parseDays(raw: string): number[] {
 export function normalizeStatus(raw: string): "todo" | "in-progress" | "done" {
   if (raw === "in-progress" || raw === "done") return raw;
   return "todo";
+}
+
+export function normalizeJiraStatus(
+  raw: string | null | undefined
+): "draft" | "pushing" | "pushed" | "failed" {
+  if (raw === "pushing" || raw === "pushed" || raw === "failed") return raw;
+  return "draft";
 }
 
 export function normalizePriority(raw: string): "high" | "medium" | "low" {
@@ -326,6 +345,10 @@ export function formatTodo(
         ? Boolean(row.reminder_time)
         : Boolean(row.reminder_enabled),
     completedDate: row.completed_date ?? null,
+    jiraKey: row.jira_key ?? null,
+    jiraStatus: normalizeJiraStatus(row.jira_status),
+    jiraWorklogId: row.jira_worklog_id ?? null,
+    jiraError: row.jira_error ?? null,
     subtasks: subtasks ?? [],
     streak: templateId !== null ? streaks?.get(templateId) ?? 0 : 0,
     createdAt: row.created_at,

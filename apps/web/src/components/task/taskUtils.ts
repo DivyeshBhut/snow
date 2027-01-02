@@ -1,7 +1,7 @@
 import type { TaskId } from "@/lib/ids";
 import type { Task } from "@/lib/tasksApi";
 
-export type RailView = "today" | "later" | "log";
+export type RailView = "today" | "later" | "log" | "jira";
 
 export type LogDragState =
   | { kind: "task"; taskId: TaskId; fromDate: string }

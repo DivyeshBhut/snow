@@ -156,7 +156,11 @@ export function useTasksData(todayIso: string, yesterdayIso: string) {
   );
 
   const schedulePatch = useCallback(
-    (id: TaskId, fieldKey: "title" | "description", patch: UpdateTaskInput) => {
+    (
+      id: TaskId,
+      fieldKey: "title" | "description" | "jiraKey" | "estimateMin",
+      patch: UpdateTaskInput
+    ) => {
       mapTaskEverywhere(id, (t) => ({ ...t, ...patch }));
       const key = `${id}:${fieldKey}`;
       clearPendingTimer(key);
@@ -243,11 +247,12 @@ export function useTasksData(todayIso: string, yesterdayIso: string) {
   );
 
   const addTask = useCallback(
-    async (title: string, bucket: "today" | "later") => {
+    async (title: string, bucket: "today" | "later", jiraKey?: string) => {
       const created = await createTask({
         title,
         dueLabel: bucket === "later" ? "Later" : todayIso,
         status: "todo",
+        jiraKey: jiraKey ?? null,
       });
       savedTitlesRef.current.set(created.id, created.title);
       setOpenTasks((prev) => [created, ...prev]);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckSquare,
+  Clock,
   ExternalLink,
   FileJson,
   Folder,
@@ -104,6 +105,14 @@ export function CommandPalette({
         keywords: "todo tasks kanban board daily focus",
         icon: CheckSquare,
         onSelect: () => closeAndRun(() => onSelectMenu("todo")),
+      },
+      {
+        id: "page-worklog",
+        group: "Pages",
+        label: "Go to Worklog",
+        keywords: "jira worklog time hours log push",
+        icon: Clock,
+        onSelect: () => closeAndRun(() => onSelectMenu("worklog")),
       },
       {
         id: "page-settings",

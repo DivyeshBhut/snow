@@ -1,26 +1,27 @@
-import { memo, useMemo, type DragEvent, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type DragEvent, type FormEvent } from "react";
 import {
   CalendarArrowDown,
   CalendarArrowUp,
-  CalendarCheck,
   ChevronUp,
+  Clock,
   ExternalLink,
   GripVertical,
   Plus,
   Trash2,
   X,
 } from "lucide-react";
+import { JiraKeyPicker } from "@/components/JiraKeyPicker";
 import { AutoTextarea, PaperCheck } from "@/components/task/PaperCheck";
 import {
   extractUrls,
   formatShortDate,
-  getTaskCompletedDate,
   isLaterTask,
   shortUrlLabel,
 } from "@/components/task/taskUtils";
 import type { TaskId } from "@/lib/ids";
 import type { Task, UpdateTaskInput } from "@/lib/tasksApi";
 import { cn } from "@/lib/utils";
+import { formatDuration, parseDurationToSeconds } from "@/lib/worklogUtils";
 
 export interface EditingStepState {
   taskId: TaskId;
@@ -45,7 +46,7 @@ interface TaskRowProps {
   onCompleteOnDate: (task: Task, dateIso: string) => void;
   onSchedulePatch: (
     id: TaskId,
-    fieldKey: "title" | "description",
+    fieldKey: "title" | "description" | "jiraKey" | "estimateMin",
     patch: UpdateTaskInput
   ) => void;
   onTitleBlur: (task: Task) => void;
@@ -87,7 +88,6 @@ export const TaskRow = memo(function TaskRow({
   editingStep,
   onToggleOpen,
   onToggleTask,
-  onCompleteOnDate,
   onSchedulePatch,
   onTitleBlur,
   onMoveBucket,
@@ -108,16 +108,38 @@ export const TaskRow = memo(function TaskRow({
 }: TaskRowProps) {
   const isDone = task.status === "done";
   const isLater = isLaterTask(task);
-  const doneSteps = task.subtasks.filter((s) => s.done).length;
-  const totalSteps = task.subtasks.length;
   const canDragRow = (allowDrag || logDate !== undefined) && !isOpen;
   const noteUrls = useMemo(
     () => (isOpen ? extractUrls(task.description) : []),
     [isOpen, task.description]
   );
-  const currentCompletedDate = isDone
-    ? getTaskCompletedDate(task, todayIso)
-    : "";
+  const [timeDraft, setTimeDraft] = useState(
+    task.estimateMin ? formatDuration(task.estimateMin * 60) : ""
+  );
+
+  useEffect(() => {
+    setTimeDraft(task.estimateMin ? formatDuration(task.estimateMin * 60) : "");
+  }, [task.estimateMin, task.id]);
+
+  function commitTime() {
+    const trimmed = timeDraft.trim();
+    if (!trimmed) {
+      if (task.estimateMin !== null) {
+        onSchedulePatch(task.id, "estimateMin", { estimateMin: null });
+      }
+      return;
+    }
+    const seconds = parseDurationToSeconds(trimmed);
+    if (!seconds) {
+      setTimeDraft(task.estimateMin ? formatDuration(task.estimateMin * 60) : "");
+      return;
+    }
+    const mins = Math.max(1, Math.round(seconds / 60));
+    setTimeDraft(formatDuration(mins * 60));
+    if (mins !== task.estimateMin) {
+      onSchedulePatch(task.id, "estimateMin", { estimateMin: mins });
+    }
+  }
 
   return (
     <div
@@ -193,10 +215,27 @@ export const TaskRow = memo(function TaskRow({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {totalSteps > 0 && !isOpen && (
-            <span className="font-sans text-[12px] font-medium text-muted-foreground/70 tabular-nums">
-              {doneSteps}/{totalSteps}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!isOpen && task.jiraKey && (
+            <span
+              className={cn(
+                "inline-flex h-[26px] items-center rounded-md bg-foreground/[0.035] px-2 font-sans text-[11.5px] font-semibold uppercase tracking-tight tabular-nums dark:bg-white/[0.045]",
+                isDone
+                  ? "text-muted-foreground/65"
+                  : "text-[#4f72b5] dark:text-[#9eb7e5]"
+              )}
+            >
+              {task.jiraKey}
+            </span>
+          )}
+          {!isOpen && task.estimateMin && (
+            <span
+              className={cn(
+                "inline-flex h-[26px] items-center rounded-md bg-foreground/[0.035] px-2 font-sans text-[11.5px] font-semibold tabular-nums dark:bg-white/[0.045]",
+                isDone ? "text-muted-foreground/65" : "text-foreground/90"
+              )}
+            >
+              {formatDuration(task.estimateMin * 60)}
             </span>
           )}
 
@@ -377,55 +416,44 @@ export const TaskRow = memo(function TaskRow({
               />
             </form>
 
-            {/* Quiet logbook date control: complete a forgotten task on a past date or reschedule a logged entry */}
-            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/35 pt-2 text-[11.5px] text-muted-foreground">
-              <CalendarCheck className="size-3.5 shrink-0 opacity-70" />
-              {isDone ? (
-                <>
-                  <span>Logged</span>
-                  <input
-                    type="date"
-                    max={todayIso}
-                    value={currentCompletedDate}
-                    aria-label="Change logged date"
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      const nextDate = e.target.value;
-                      if (nextDate && nextDate !== currentCompletedDate) {
-                        onCompleteOnDate(task, nextDate);
-                      }
-                    }}
-                    className="h-6 cursor-pointer rounded-md border border-border/70 bg-background px-1.5 font-sans text-[11.5px] text-foreground tabular-nums outline-none focus:border-[#6b8fd4] dark:focus:border-[#9eb7e5]"
-                  />
-                </>
-              ) : (
-                <>
-                  <span>Log as done</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCompleteOnDate(task, yesterdayIso);
-                    }}
-                    className="cursor-pointer rounded-md border border-border/70 bg-background px-2 py-0.5 font-medium text-foreground transition-colors hover:border-[#6b8fd4]/50 hover:bg-[#6b8fd4]/10 hover:text-[#4f72b5] dark:hover:border-[#9eb7e5]/50 dark:hover:bg-[#9eb7e5]/10 dark:hover:text-[#9eb7e5]"
-                  >
-                    Yesterday
-                  </button>
-                  <input
-                    type="date"
-                    max={todayIso}
-                    aria-label="Complete on specific date"
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      const picked = e.target.value;
-                      if (picked) {
-                        onCompleteOnDate(task, picked);
-                      }
-                    }}
-                    className="h-6 cursor-pointer rounded-md border border-border/70 bg-background px-1.5 font-sans text-[11.5px] text-foreground tabular-nums outline-none focus:border-[#6b8fd4] dark:focus:border-[#9eb7e5]"
-                  />
-                </>
-              )}
+            {/* Quiet footer: just Jira key + Time */}
+            <div className="mt-3 flex flex-wrap items-center gap-2.5 border-t border-border/35 pt-3">
+              <JiraKeyPicker
+                value={task.jiraKey ?? ""}
+                disabled={task.jiraStatus === "pushed"}
+                variant="pill"
+                onChange={(nextKey) => {
+                  onSchedulePatch(task.id, "jiraKey", {
+                    jiraKey: nextKey || null,
+                  });
+                }}
+              />
+
+              <label
+                onClick={(e) => e.stopPropagation()}
+                className={cn(
+                  "flex h-8 items-center gap-2 rounded-lg bg-foreground/[0.035] px-3 ring-1 ring-border/45 transition-all hover:bg-foreground/[0.055] hover:ring-border/75 focus-within:bg-background focus-within:ring-[#6b8fd4]/70 dark:bg-white/[0.045] dark:hover:bg-white/[0.07] dark:focus-within:bg-background dark:focus-within:ring-[#9eb7e5]/60",
+                  task.jiraStatus === "pushed" && "opacity-60"
+                )}
+              >
+                <Clock className="size-3.5 shrink-0 text-muted-foreground/60" />
+                <input
+                  value={timeDraft}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setTimeDraft(e.target.value)}
+                  onBlur={commitTime}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
+                  disabled={task.jiraStatus === "pushed"}
+                  placeholder="Time"
+                  aria-label="Time spent"
+                  className="w-[68px] bg-transparent font-sans text-[13px] font-semibold text-foreground tabular-nums outline-none placeholder:font-normal placeholder:text-muted-foreground/55"
+                />
+              </label>
             </div>
           </div>
         </div>

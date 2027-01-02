@@ -483,6 +483,7 @@ router.post("/", (req, res) => {
     reminderTime,
     reminderEnabled,
     completedDate,
+    jiraKey,
   } = parsed.data;
   const reminderOn = reminderEnabled ?? Boolean(reminderTime);
   if (reminderOn && !reminderTime) {
@@ -501,8 +502,8 @@ router.post("/", (req, res) => {
   try {
     const row = getDb()
       .prepare(
-        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, reminder_time, reminder_enabled, completed_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO todos (title, description, status, priority, tags, due_label, pinned, estimate_min, reminder_time, reminder_enabled, completed_date, jira_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING ${SELECT_COLUMNS}`
       )
       .get(
@@ -516,7 +517,8 @@ router.post("/", (req, res) => {
         estimateMin ?? null,
         reminderTime ?? null,
         reminderOn ? 1 : 0,
-        nextCompletedDate
+        nextCompletedDate,
+        jiraKey ?? null
       ) as unknown as TodoRow | undefined;
 
     if (!row) {
@@ -592,11 +594,14 @@ router.patch("/:id", (req, res) => {
           : null
         : existing.completed_date ?? null;
 
+  const nextJiraKey =
+    data.jiraKey !== undefined ? data.jiraKey : existing.jira_key ?? null;
+
   try {
     const updated = db
       .prepare(
         `UPDATE todos
-         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?, reminder_time = ?, reminder_enabled = ?, completed_date = ?
+         SET title = ?, description = ?, status = ?, priority = ?, tags = ?, due_label = ?, pinned = ?, estimate_min = ?, reminder_time = ?, reminder_enabled = ?, completed_date = ?, jira_key = ?
          WHERE id = ?
          RETURNING ${SELECT_COLUMNS}`
       )
@@ -612,6 +617,7 @@ router.patch("/:id", (req, res) => {
         nextReminderTime,
         nextReminderEnabled ? 1 : 0,
         nextCompletedDate,
+        nextJiraKey,
         id
       ) as unknown as TodoRow | undefined;
 

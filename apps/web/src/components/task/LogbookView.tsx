@@ -48,7 +48,7 @@ interface LogbookViewProps {
   onCompleteOnDate: (task: Task, dateIso: string) => void;
   onSchedulePatch: (
     id: TaskId,
-    fieldKey: "title" | "description",
+    fieldKey: "title" | "description" | "jiraKey" | "estimateMin",
     patch: UpdateTaskInput
   ) => void;
   onTitleBlur: (task: Task) => void;

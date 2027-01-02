@@ -10,8 +10,10 @@ import { closeDb, getDb, getDbPath, initDb } from "./db.js";
 import { logError, logInfo } from "./logger.js";
 import backupRouter from "./routes/backup.js";
 import { createFixturesRouter, type FetchLike } from "./routes/fixtures.js";
+import { createJiraRouter } from "./routes/jira.js";
 import linksRouter from "./routes/links.js";
 import todosRouter from "./routes/todos.js";
+import { createWorklogsRouter } from "./routes/worklogs.js";
 
 export interface StartApiServerOptions {
   host?: string;
@@ -159,6 +161,8 @@ export async function startApiServer(
   app.use("/api/backup", backupRouter);
   app.use("/api/fixtures", createFixturesRouter(options.fetcher));
   app.use("/api/todos", todosRouter);
+  app.use("/api/jira", createJiraRouter(options.fetcher));
+  app.use("/api/worklogs", createWorklogsRouter(options.fetcher));
 
   if (options.serveWebDir) {
     const indexHtml = path.join(options.serveWebDir, "index.html");

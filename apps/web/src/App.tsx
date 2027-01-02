@@ -33,6 +33,11 @@ const TaskPage = lazy(() =>
     default: m.TaskPage,
   }))
 );
+const WorklogPage = lazy(() =>
+  import("@/components/WorklogPage").then((m) => ({
+    default: m.WorklogPage,
+  }))
+);
 
 export type Theme = "system" | "light" | "dark";
 export type MotionLevel = "low" | "high";
@@ -42,6 +47,7 @@ const PAGE_TITLES: Record<ActiveMenu, string> = {
   links: "Links",
   "json-diff": "JSON Diff",
   todo: "Task",
+  worklog: "Worklog",
   settings: "Settings",
 };
 
@@ -216,7 +222,7 @@ export function App() {
           <header
             className={cn(
               "app-drag flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 bg-background px-5 sm:px-6",
-              activeMenu === "todo" && "hidden"
+              (activeMenu === "todo" || activeMenu === "worklog") && "hidden"
             )}
           >
             <div className="flex h-full min-w-0 flex-1 items-center gap-2.5">
@@ -267,7 +273,8 @@ export function App() {
               "min-h-0 flex-1",
               activeMenu === "json-diff" ||
                 activeMenu === "links" ||
-                activeMenu === "todo"
+                activeMenu === "todo" ||
+                activeMenu === "worklog"
                 ? "overflow-y-auto p-0 lg:overflow-hidden"
                 : "overflow-y-auto p-6"
             )}
@@ -281,6 +288,14 @@ export function App() {
             >
               {activeMenu === "todo" ? (
                 <TaskPage onOpenMobileNav={() => setMobileNavOpen(true)} />
+              ) : activeMenu === "worklog" ? (
+                <WorklogPage
+                  onOpenMobileNav={() => setMobileNavOpen(true)}
+                  onOpenJiraSettings={() => {
+                    setSettingsSection("jira");
+                    selectMenu("settings");
+                  }}
+                />
               ) : activeMenu === "links" ? (
                 <LinksPage headerActionsContainer={headerActionsEl} />
               ) : activeMenu === "json-diff" ? (

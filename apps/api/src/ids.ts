@@ -3,6 +3,7 @@ export type FixtureProfileId = number & { readonly __brand: "FixtureProfileId" }
 export type FixtureFileId = number & { readonly __brand: "FixtureFileId" };
 export type TodoId = number & { readonly __brand: "TodoId" };
 export type TodoTemplateId = number & { readonly __brand: "TodoTemplateId" };
+export type WorklogId = number & { readonly __brand: "WorklogId" };
 
 export function isLinkId(value: number): value is LinkId {
   return Number.isInteger(value) && value > 0;
@@ -21,6 +22,10 @@ export function isTodoId(value: number): value is TodoId {
 }
 
 export function isTodoTemplateId(value: number): value is TodoTemplateId {
+  return Number.isInteger(value) && value > 0;
+}
+
+export function isWorklogId(value: number): value is WorklogId {
   return Number.isInteger(value) && value > 0;
 }
 
@@ -53,4 +58,9 @@ export function parseTodoTemplateId(
 ): TodoTemplateId | null {
   const id = Number(value);
   return isTodoTemplateId(id) ? id : null;
+}
+
+export function parseWorklogId(value: string | undefined): WorklogId | null {
+  const id = Number(value);
+  return isWorklogId(id) ? id : null;
 }

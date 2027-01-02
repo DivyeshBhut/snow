@@ -1,6 +1,6 @@
 import type { ActiveMenu } from "@/components/AppSidebar";
 
-const MENUS: readonly ActiveMenu[] = ["links", "json-diff", "todo", "settings"];
+const MENUS: readonly ActiveMenu[] = ["links", "json-diff", "todo", "worklog", "settings"];
 
 export function isActiveMenu(
   value: string | null | undefined

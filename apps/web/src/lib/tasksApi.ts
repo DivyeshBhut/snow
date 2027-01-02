@@ -36,6 +36,13 @@ export const taskSchema = z.object({
   reminderTime: z.string().nullable().optional().default(null),
   reminderEnabled: z.boolean().optional().default(false),
   completedDate: z.string().nullable().optional().default(null),
+  jiraKey: z.string().nullable().optional().default(null),
+  jiraStatus: z
+    .enum(["draft", "pushing", "pushed", "failed"])
+    .optional()
+    .default("draft"),
+  jiraWorklogId: z.string().nullable().optional().default(null),
+  jiraError: z.string().nullable().optional().default(null),
   subtasks: z.array(taskSubtaskSchema).optional().default([]),
   streak: z.number().int().nonnegative().optional().default(0),
   createdAt: z.string(),
@@ -88,6 +95,7 @@ export interface CreateTaskInput {
   reminderTime?: string | null;
   reminderEnabled?: boolean;
   completedDate?: string | null;
+  jiraKey?: string | null;
 }
 
 export interface UpdateTaskInput {
@@ -102,6 +110,7 @@ export interface UpdateTaskInput {
   reminderTime?: string | null;
   reminderEnabled?: boolean;
   completedDate?: string | null;
+  jiraKey?: string | null;
 }
 
 export interface UpdateTaskSubtaskInput {

@@ -6,9 +6,10 @@ import {
   type DragEvent,
   type FormEvent,
 } from "react";
-import { Calendar, History, Inbox, Menu, Plus } from "lucide-react";
+import { Calendar, History, Inbox, Layers, Menu, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { WindowControls } from "@/components/WindowControls";
+import { JiraBoardView } from "@/components/task/JiraBoardView";
 import { LogbookView } from "@/components/task/LogbookView";
 import { TaskRow, type EditingStepState } from "@/components/task/TaskRow";
 import {
@@ -22,6 +23,7 @@ import { useTasksData } from "@/hooks/useTasksData";
 import type { TaskId } from "@/lib/ids";
 import type { Task } from "@/lib/tasksApi";
 import { cn } from "@/lib/utils";
+import { listJiraIssues } from "@/lib/worklogsApi";
 
 interface TaskPageProps {
   onOpenMobileNav?: () => void;
@@ -66,6 +68,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
   } = useTasksData(todayIso, yesterdayIso);
 
   const [view, setView] = useState<RailView>("today");
+  const [jiraCount, setJiraCount] = useState<number>(0);
   const [draft, setDraft] = useState("");
   const [openTaskId, setOpenTaskId] = useState<TaskId | null>(null);
   const [stepDraft, setStepDraft] = useState<Record<number, string>>({});
@@ -81,6 +84,21 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
   const [logDrag, setLogDrag] = useState<LogDragState | null>(null);
 
   const captureInputRef = useRef<HTMLInputElement>(null);
+
+  // Fetch Jira issue count for sidebar badge
+  useEffect(() => {
+    let active = true;
+    listJiraIssues()
+      .then((list) => {
+        if (active) setJiraCount(list.length);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Lazily load open Logbook months when entering Logbook view
   useEffect(() => {
@@ -113,7 +131,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
 
       if (inEditable || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if ((e.key === "n" || e.key === "/") && view !== "log") {
+      if ((e.key === "n" || e.key === "/") && view !== "log" && view !== "jira") {
         e.preventDefault();
         captureInputRef.current?.focus();
       } else if (e.key === "1") {
@@ -121,6 +139,8 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
       } else if (e.key === "2") {
         setView("later");
       } else if (e.key === "3") {
+        setView("jira");
+      } else if (e.key === "4") {
         setView("log");
       }
     }
@@ -136,6 +156,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
       if (!(target instanceof Element)) return;
       if (
         target.closest('[data-open-task="true"]') ||
+        target.closest('[data-jira-picker-menu="true"]') ||
         target.closest("[data-sonner-toaster]") ||
         target.closest('[role="dialog"]') ||
         target.closest('[role="alertdialog"]')
@@ -378,6 +399,12 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
                 count: laterOpen.length,
               },
               {
+                id: "jira",
+                label: "Jira",
+                icon: Layers,
+                count: jiraCount,
+              },
+              {
                 id: "log",
                 label: "Logbook",
                 icon: History,
@@ -452,7 +479,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
                 <Menu className="size-4" />
               </button>
             )}
-            {(["today", "later", "log"] as const).map((id) => (
+            {(["today", "later", "jira", "log"] as const).map((id) => (
               <button
                 key={id}
                 type="button"
@@ -464,7 +491,7 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
                     : "text-muted-foreground"
                 )}
               >
-                {id === "log" ? "Logbook" : id}
+                {id === "log" ? "Logbook" : id === "jira" ? "Jira" : id}
               </button>
             ))}
           </div>
@@ -475,9 +502,23 @@ export function TaskPage({ onOpenMobileNav }: TaskPageProps) {
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 pb-20 sm:px-14">
-          <div className="mx-auto max-w-[620px]">
+          <div className={cn("mx-auto", view === "jira" ? "max-w-[780px]" : "max-w-[620px]")}>
             {loading ? (
               <p className="py-12 text-sm text-muted-foreground">Loading…</p>
+            ) : view === "jira" ? (
+              <JiraBoardView
+                onCountChange={setJiraCount}
+                onAddTaskFromIssue={(issue) => {
+                  const title = issue.summary || issue.key;
+                  void addTask(title, "today", issue.key)
+                    .then(() => {
+                      toast.success(`Added ${issue.key} to Today`);
+                    })
+                    .catch((err) => {
+                      toast.error(getErrorMessage(err, "Failed to add task"));
+                    });
+                }}
+              />
             ) : view === "log" ? (
               <LogbookView
                 logSummary={logSummary}
